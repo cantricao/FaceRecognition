@@ -3,8 +3,6 @@ package com.example.detectionexample.config
 import android.content.Context
 import android.graphics.Matrix
 import android.util.TypedValue
-import androidx.compose.ui.graphics.NativePaint
-import androidx.compose.ui.graphics.Paint
 
 object OverlayViewConfig {
 
@@ -26,14 +24,14 @@ object OverlayViewConfig {
     private var sensorOrientation = 0f
 
     // BorderedText
-    val interiorPaint: NativePaint = Paint().asFrameworkPaint().apply {
+    val interiorPaint: android.graphics.Paint = android.graphics.Paint().apply {
         color = android.graphics.Color.WHITE
         style = android.graphics.Paint.Style.FILL
         isAntiAlias = false
         alpha = 255
     }
 
-    val exteriorPaint: NativePaint = Paint().asFrameworkPaint().apply {
+    val exteriorPaint: android.graphics.Paint = android.graphics.Paint().apply {
         color = android.graphics.Color.BLACK
         style = android.graphics.Paint.Style.FILL_AND_STROKE
         strokeWidth = textSize / 8

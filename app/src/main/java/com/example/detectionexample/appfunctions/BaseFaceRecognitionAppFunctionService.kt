@@ -62,6 +62,8 @@ abstract class BaseFaceRecognitionAppFunctionService : AppFunctionService() {
                     timeStamp = person.timeStamp,
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw AppFunctionInvalidArgumentException("Failed to query registered persons: ${e.message}")
         }
@@ -76,6 +78,8 @@ abstract class BaseFaceRecognitionAppFunctionService : AppFunctionService() {
     suspend fun getRegisteredPersonCount(): Int = withContext(Dispatchers.IO) {
         try {
             recognizedPersonRepository.getPersonCount()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw AppFunctionInvalidArgumentException("Failed to retrieve registered person count: ${e.message}")
         }
@@ -102,18 +106,24 @@ abstract class BaseFaceRecognitionAppFunctionService : AppFunctionService() {
     }
 
     private suspend fun executeDelete(person: Person, personId: String): Boolean {
-        return try {
+        val failure: Exception? = try {
             withContext(Dispatchers.IO) {
                 recognizedPersonRepository.deletePerson(person)
             }
-            true
-        } catch (e: androidx.appfunctions.AppFunctionException) {
+            null
+        } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: androidx.appfunctions.AppFunctionException) {
+            e
         } catch (e: Exception) {
-            throw AppFunctionExceptionFactory.createInvalidArgument(
+            AppFunctionExceptionFactory.createInvalidArgument(
                 "Failed to delete person with ID '$personId': ${e.message}"
             )
         }
+        if (failure != null) {
+            throw failure
+        }
+        return true
     }
 
     /**

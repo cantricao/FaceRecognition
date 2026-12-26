@@ -8,15 +8,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapShader
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.ImageDecoder
-import android.graphics.ImageFormat
-import android.graphics.Matrix
-import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -24,45 +18,24 @@ import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
 import androidx.work.WorkManager
 import com.example.detectionexample.core.camera.R
+import com.example.detectionexample.gpu.AgslFaceCropper
 import com.example.detectionexample.models.TrackedRecognition
-import jp.co.cyberagent.android.gpuimage.GPUImageNativeLibrary
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 
 object Util {
 
-    fun getCropBitmapByCPU(cropRectF: RectF, srcBitmap: Bitmap): Bitmap {
-        val resultBitmap = Bitmap.createBitmap(
-            cropRectF.width().toInt(),
-            cropRectF.height().toInt(),
-            Bitmap.Config.ARGB_8888
+    fun getCropBitmapByCPU(
+        cropRectF: RectF,
+        srcBitmap: Bitmap,
+        rotate90: Boolean = false
+    ): Bitmap {
+        return AgslFaceCropper.cropToBitmap(
+            srcBitmap = srcBitmap,
+            cropRect = cropRectF,
+            rotate90 = rotate90
         )
-        val resultCanvas = Canvas(resultBitmap)
-        val resultMatrix = Matrix()
-            .apply {
-                setRotate(90f)
-                postTranslate(-cropRectF.left, -cropRectF.top)
-            }
-        val processBitmapShader =
-            BitmapShader(
-                srcBitmap,
-                Shader.TileMode.CLAMP,
-                Shader.TileMode.CLAMP
-            )
-        processBitmapShader.setLocalMatrix(resultMatrix)
-
-        val paintProcess = Paint(Paint.FILTER_BITMAP_FLAG)
-            .apply {
-                color = Color.WHITE
-                shader = processBitmapShader
-            }
-        resultCanvas.drawRect(
-            RectF(0f, 0f, cropRectF.width(), cropRectF.height()),
-            paintProcess
-        )
-
-        return resultBitmap
     }
 
     fun drawBitmapOverlay(
@@ -152,16 +125,10 @@ object Util {
         // This PendingIntent can be used to cancel the Worker.
         val cancelIntent = WorkManager.getInstance(context).createCancelPendingIntent(workRequestId)
 
-        // Explicit, immutable PendingIntent to navigate safely on tap
+        // Explicit, immutable PendingIntent to navigate safely on tap (avoid empty implicit Intent)
         val contentIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        } ?: Intent()
-        val contentPendingIntent = PendingIntent.getActivity(
-            context,
-            0,
-            contentIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        }
 
         val builder = NotificationCompat.Builder(context, channelId)
             .setContentTitle(notificationTitle)
@@ -169,8 +136,16 @@ object Util {
             .setTicker(notificationTitle)
             .setSmallIcon(R.drawable.baseline_gradient)
             .setOngoing(true)
-            .setContentIntent(contentPendingIntent)
             .addAction(android.R.drawable.ic_delete, cancelText, cancelIntent)
+        if (contentIntent != null) {
+            val contentPendingIntent = PendingIntent.getActivity(
+                context,
+                0,
+                contentIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.setContentIntent(contentPendingIntent)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             createNotificationChannel(context, channelId, name).also {
                 builder.setChannelId(it.id)
@@ -200,23 +175,11 @@ object Util {
         }
     }
 
-    fun yuvToRgb(yuvBuffer: ByteArray, output: Bitmap, imageFormat: Int) {
-        val outputBuffer = IntArray(output.width * output.height)
-        when (imageFormat) {
-            ImageFormat.NV21 ->
-                GPUImageNativeLibrary.YUVtoARBG(yuvBuffer, output.width, output.height, outputBuffer)
-            ImageFormat.YUV_420_888 ->
-                GPUImageNativeLibrary.YUVtoRBGA(yuvBuffer, output.width, output.height, outputBuffer)
-            else -> throw UnsupportedOperationException()
-        }
-
-        output.setPixels(outputBuffer, 0, output.width, 0, 0, output.width, output.height)
-    }
-
     fun createFile(context: Context? = null, extension: String = "mp4"): File {
         val sdf = SimpleDateFormat("yyyy_MM_dd_HH_mm_ss_SSS", Locale.US)
         val dir = context?.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            ?: Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+            ?: context?.filesDir
+            ?: File(System.getProperty("java.io.tmpdir") ?: ".", "movies")
         if (!dir.exists()) {
             dir.mkdirs()
         }

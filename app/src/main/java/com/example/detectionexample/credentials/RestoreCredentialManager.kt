@@ -38,7 +38,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class RestoreCredentialManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val dataStore: DataStore<Preferences>,
 ) {
     companion object {
@@ -173,6 +173,8 @@ class RestoreCredentialManager @Inject constructor(
         } catch (e: IllegalArgumentException) {
             Log.e(TAG, "IllegalArgumentException: invalid user or parameters", e)
             Result.failure(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Unexpected error creating restore key", e)
             Result.failure(e)
@@ -207,6 +209,8 @@ class RestoreCredentialManager @Inject constructor(
                 Log.w(TAG, errorMsg)
                 Result.failure(IllegalStateException(errorMsg))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: GetCredentialException) {
             Log.w(TAG, "GetCredentialException while retrieving restore key: ${e.message}")
             Result.failure(e)
@@ -230,6 +234,8 @@ class RestoreCredentialManager @Inject constructor(
             markRestoreCredentialSynced(false)
             Log.i(TAG, "Restore credential state cleared successfully on sign out.")
             Result.success(Unit)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: ClearCredentialException) {
             Log.e(TAG, "ClearCredentialException while clearing restore key", e)
             Result.failure(e)
@@ -245,6 +251,8 @@ class RestoreCredentialManager @Inject constructor(
                 preferences[KEY_HAS_SYNCED_RESTORE_CREDENTIAL] = synced
                 preferences[KEY_RESTORE_TIMESTAMP] = System.currentTimeMillis()
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed to persist restore credential sync flag", e)
         }
@@ -255,6 +263,8 @@ class RestoreCredentialManager @Inject constructor(
             dataStore.edit { preferences ->
                 preferences[KEY_RESTORED_USER_ID] = userId
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed to persist restored session userId", e)
         }

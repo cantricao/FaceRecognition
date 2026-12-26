@@ -28,23 +28,33 @@ class CarAwarePlayer(
 
     private var shouldPreventPlay = false
     private var pausedByUxRestrictions = false
+    private var car: Car? = null
     private lateinit var carUxRestrictionsManager: CarUxRestrictionsManager
+    private val uxRestrictionsListener =
+        CarUxRestrictionsManager.OnUxRestrictionsChangedListener { restrictions: CarUxRestrictions ->
+            setDistractionOptimizationRequired(restrictions.isRequiresDistractionOptimization)
+        }
 
     init {
         if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE)) {
             try {
-                val car = Car.createCar(context)
+                val createdCar = Car.createCar(context)
+                car = createdCar
                 carUxRestrictionsManager =
-                    car.getCarManager(Car.CAR_UX_RESTRICTION_SERVICE) as CarUxRestrictionsManager
+                    createdCar.getCarManager(Car.CAR_UX_RESTRICTION_SERVICE) as CarUxRestrictionsManager
                 shouldPreventPlay =
-                    carUxRestrictionsManager.currentCarUxRestrictions.isRequiresDistractionOptimization
+                    carUxRestrictionsManager.getCurrentCarUxRestrictions(context)?.isRequiresDistractionOptimization == true
                 invalidateState()
 
-                carUxRestrictionsManager.registerListener { restrictions: CarUxRestrictions ->
-                    setDistractionOptimizationRequired(restrictions.isRequiresDistractionOptimization)
-                }
+                carUxRestrictionsManager.registerListenerForUiContext(
+                    context,
+                    context.mainExecutor,
+                    uxRestrictionsListener
+                )
             } catch (e: Exception) {
                 // If Car service is unavailable, continue with standard playback
+                car?.disconnect()
+                car = null
                 shouldPreventPlay = false
             }
         }
@@ -90,9 +100,15 @@ class CarAwarePlayer(
     override fun handleRelease(): ListenableFuture<*> {
         if (::carUxRestrictionsManager.isInitialized) {
             try {
-                carUxRestrictionsManager.unregisterListener()
+                carUxRestrictionsManager.unregisterListenerForUiContext(uxRestrictionsListener)
             } catch (_: Exception) {
             }
+        }
+        try {
+            car?.disconnect()
+        } catch (_: Exception) {
+        } finally {
+            car = null
         }
         return super.handleRelease()
     }

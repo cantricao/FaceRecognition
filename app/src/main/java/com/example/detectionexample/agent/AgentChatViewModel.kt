@@ -34,9 +34,11 @@ class AgentChatViewModel @Inject constructor(
         savedStateHandle[KEY_SESSION] = it
     }
 
-    private val session: AgentSession by lazy {
+    private val sessionDelegate = lazy {
         agentManager.getSession(sessionId)
     }
+    private val session: AgentSession
+        get() = sessionDelegate.value
 
     private val _uiState = MutableStateFlow(AgentChatUiState())
     val uiState: StateFlow<AgentChatUiState> = _uiState.asStateFlow()
@@ -61,7 +63,7 @@ class AgentChatViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val content = Content.builder().text(trimmedPrompt).build()
-                var fullResponse = ""
+                val fullResponseBuilder = StringBuilder()
 
                 session.runAsync(content).collect { event ->
                     when (event) {
@@ -90,17 +92,16 @@ class AgentChatViewModel @Inject constructor(
                             }
                         }
                         is AgentEvent.TextMessage -> {
-                            fullResponse += event.text
+                            fullResponseBuilder.append(event.text)
+                            val snapshot = fullResponseBuilder.toString()
                             _uiState.update { state ->
-                                state.copy(currentStreamingResponse = fullResponse)
+                                state.copy(currentStreamingResponse = snapshot)
                             }
-                        }
-                        else -> {
-                            // Required: AgentEvent is non-exhaustive for forward compatibility
                         }
                     }
                 }
 
+                val fullResponse = fullResponseBuilder.toString()
                 if (fullResponse.isNotBlank()) {
                     val assistantMessage = AgentChatMessage(
                         role = AgentMessageRole.Assistant,
@@ -116,6 +117,8 @@ class AgentChatViewModel @Inject constructor(
                 } else {
                     _uiState.update { it.copy(isRunning = false, currentStreamingResponse = "") }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: GenAiException) {
                 val errorMsg = when (e.errorCode) {
                     GenAiException.ErrorCode.MAX_TURNS_EXCEEDED ->
@@ -149,6 +152,8 @@ class AgentChatViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 session.delete()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
             _uiState.update { AgentChatUiState() }
@@ -157,6 +162,8 @@ class AgentChatViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
-        session.close()
+        if (sessionDelegate.isInitialized()) {
+            session.close()
+        }
     }
 }

@@ -83,7 +83,6 @@ fun DisplayNameListViewDialog(
                                     contentDescription = "Face Icon"
                                 )
                             },
-                            headlineContent = { Text(text = person.name) },
                             trailingContent = {
                                 if (canEdit) {
                                     Checkbox(
@@ -99,7 +98,9 @@ fun DisplayNameListViewDialog(
                                     )
                                 }
                             }
-                        )
+                        ) {
+                            Text(text = person.name)
+                        }
                     }
                 }
             }

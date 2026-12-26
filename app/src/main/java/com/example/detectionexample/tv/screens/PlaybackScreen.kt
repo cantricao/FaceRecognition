@@ -130,8 +130,9 @@ fun PlaybackScreen(
                             true
                         }
                         Key.DirectionRight, Key.MediaFastForward -> {
-                            val duration = exoPlayer.duration.coerceAtLeast(0L)
-                            val newPos = (exoPlayer.currentPosition + 10_000L).coerceAtMost(duration)
+                            val duration = exoPlayer.duration
+                            val targetPos = exoPlayer.currentPosition + 10_000L
+                            val newPos = if (duration > 0L) targetPos.coerceAtMost(duration) else targetPos
                             exoPlayer.seekTo(newPos)
                             showControls = true
                             scheduleAutoHide()

@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -142,11 +142,11 @@ fun DetectionInspectorPane(
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(
+                    itemsIndexed(
                         items = trackedRecognitions,
-                        key = { it.title + it.location.hashCode() },
-                        contentType = { "recognition" }
-                    ) { item ->
+                        key = { index, item -> "${index}_${item.title}_${item.location.left.toInt()}_${item.location.top.toInt()}" },
+                        contentType = { _, _ -> "recognition" }
+                    ) { _, item ->
                         RecognitionTelemetryCard(recognition = item)
                     }
                 }

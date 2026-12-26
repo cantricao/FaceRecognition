@@ -1,8 +1,9 @@
 package com.example.detectionexample.credentials.digital
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import com.example.detectionexample.util.MainDispatcherRule
-import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -21,15 +22,27 @@ class VerifiedEmailViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
 
-    private lateinit var mockManager: VerifiedEmailManager
+    private class FakeVerifiedEmailManager(
+        context: Context,
+        dataStore: DataStore<Preferences>,
+    ) : VerifiedEmailManager(context, dataStore) {
+        var nextResult: Result<VerifiedUserInfo> = Result.failure(IllegalStateException("unset"))
+
+        override suspend fun requestVerifiedEmail(
+            activityContext: Context,
+            customNonce: String?,
+        ): Result<VerifiedUserInfo> = nextResult
+    }
+
+    private lateinit var fakeManager: FakeVerifiedEmailManager
     private lateinit var mockContext: Context
     private lateinit var viewModel: VerifiedEmailViewModel
 
     @Before
     fun setUp() {
-        mockManager = mockk(relaxed = true)
         mockContext = mockk(relaxed = true)
-        viewModel = VerifiedEmailViewModel(mockManager)
+        fakeManager = FakeVerifiedEmailManager(mockContext, mockk(relaxed = true))
+        viewModel = VerifiedEmailViewModel(fakeManager)
     }
 
     @Test
@@ -48,7 +61,7 @@ class VerifiedEmailViewModelTest {
             displayName = "Test User",
             isEmailVerified = true
         )
-        coEvery { mockManager.requestVerifiedEmail(eq(mockContext), any()) } returns Result.success(expectedUser)
+        fakeManager.nextResult = Result.success(expectedUser)
 
         viewModel.verifyEmail(mockContext)
         advanceUntilIdle()
@@ -61,9 +74,7 @@ class VerifiedEmailViewModelTest {
 
     @Test
     fun verifyEmail_whenFailure_updatesUiStateWithErrorMessage() = runTest {
-        coEvery { mockManager.requestVerifiedEmail(eq(mockContext), any()) } returns Result.failure(
-            RuntimeException("Verification dialog cancelled")
-        )
+        fakeManager.nextResult = Result.failure(RuntimeException("Verification dialog cancelled"))
 
         viewModel.verifyEmail(mockContext)
         advanceUntilIdle()

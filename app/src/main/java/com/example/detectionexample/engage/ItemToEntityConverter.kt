@@ -53,9 +53,7 @@ object ItemToEntityConverter {
             .setPlayBackUri(item.playBackUri)
             .setDurationMillis(item.durationMillis)
             .setAvailability(ContentAvailability.AVAILABILITY_AVAILABLE)
-            // Dual content rating fields for Watch vertical compatibility across all Google Play surfaces
             .addContentRating(ratingSystem)
-            .addContentRatingsLegacy(listOf("MPAA:PG"))
 
         if (isContinuation) {
             builder

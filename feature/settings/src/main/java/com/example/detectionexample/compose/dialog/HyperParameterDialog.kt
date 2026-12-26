@@ -45,6 +45,7 @@ fun HyperParameterDialog(
         ).toMutableList()
         list.add(ModelConfig.MLKIT_CODENAME)
         list.add(ModelConfig.OPENCV_CODENAME)
+        list.add(ModelConfig.NCNN_SCRFD_CODENAME)
         list
     }
     var expandedDeviceSlider by remember { mutableStateOf(false) }
@@ -52,8 +53,8 @@ fun HyperParameterDialog(
         listOf(
             ("CPU" to true),
             ("GPU" to true),
-            ("NPU" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)),
-            ("NNAPI" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P))
+            ("VULKAN" to true),
+            ("NPU" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S))
         )
     }
     var textField by remember { mutableStateOf(viewModel.threshold.toString()) }
@@ -88,74 +89,72 @@ fun HyperParameterDialog(
                     )
                 )
                 ListItem(
-                    headlineContent = {
-                        OutlinedButton(
-                            onClick = { expandedModelSlider = true },
-                        ) {
-                            Text("Model")
-                            Icon(
-                                Icons.Default.ArrowDropDown,
-                                contentDescription = "Model"
-                            )
-                            DropdownMenu(
-                                expanded = expandedModelSlider,
-                                onDismissRequest = { expandedModelSlider = false }
-                            ) {
-                                listTfliteFile.forEach { filename ->
-                                    DropdownMenuItem(onClick = {
-                                        viewModel.setModelName(filename)
-                                        expandedModelSlider = false
-                                    }, text = {
-                                        Text(filename.split(".")[0])
-                                    })
-                                }
-                            }
-                        }
-                    },
                     leadingContent = {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_twotone_model_training_24),
                             contentDescription = "Model"
                         )
                     }
-                )
-
-                ListItem(
-                    headlineContent = {
-                        OutlinedButton(
-                            onClick = { expandedDeviceSlider = true },
+                ) {
+                    OutlinedButton(
+                        onClick = { expandedModelSlider = true },
+                    ) {
+                        Text("Model")
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = "Model"
+                        )
+                        DropdownMenu(
+                            expanded = expandedModelSlider,
+                            onDismissRequest = { expandedModelSlider = false }
                         ) {
-                            Text("Devices")
-                            Icon(
-                                Icons.Default.ArrowDropDown,
-                                contentDescription = "Devices"
-                            )
-                            DropdownMenu(
-                                expanded = expandedDeviceSlider,
-                                onDismissRequest = { expandedDeviceSlider = false }
-                            ) {
-                                deviceItem.forEach { (name, isEnable) ->
-                                    DropdownMenuItem(
-                                        onClick = {
-                                        viewModel.setModelDevice(name)
-                                        expandedDeviceSlider = false
-                                    },
-                                        enabled = isEnable,
-                                        text = {
-                                            Text(name)
-                                        }
-                                    )
-                                }
+                            listTfliteFile.forEach { filename ->
+                                DropdownMenuItem(onClick = {
+                                    viewModel.setModelName(filename)
+                                    expandedModelSlider = false
+                                }, text = {
+                                    Text(filename.split(".")[0])
+                                })
                             }
                         }
-                    },
+                    }
+                }
+
+                ListItem(
                     leadingContent = {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_baseline_device_hub_24),
                             contentDescription = "Devices"
                         )
                     }
-                )
+                ) {
+                    OutlinedButton(
+                        onClick = { expandedDeviceSlider = true },
+                    ) {
+                        Text("Devices")
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = "Devices"
+                        )
+                        DropdownMenu(
+                            expanded = expandedDeviceSlider,
+                            onDismissRequest = { expandedDeviceSlider = false }
+                        ) {
+                            deviceItem.forEach { (name, isEnable) ->
+                                DropdownMenuItem(
+                                    onClick = {
+                                        viewModel.setModelDevice(name)
+                                        expandedDeviceSlider = false
+                                    },
+                                    enabled = isEnable,
+                                    text = {
+                                        Text(name)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     )

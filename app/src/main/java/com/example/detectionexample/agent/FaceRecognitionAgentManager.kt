@@ -18,7 +18,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class FaceRecognitionAgentManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
 ) {
     companion object {
         const val AGENT_NAME = "FaceRecognitionAgent"
@@ -30,6 +30,7 @@ class FaceRecognitionAgentManager @Inject constructor(
         """
     }
 
+    @Volatile
     private var agentRunner: AgentRunner? = null
 
     /**

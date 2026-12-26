@@ -33,28 +33,37 @@ class EngageBroadcastReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        @Volatile
+        private var registeredReceiver: EngageBroadcastReceiver? = null
+
         /**
-         * Dynamically registers the receiver.
+         * Dynamically registers the receiver once for the application lifecycle.
          * Required in addition to static registration in AndroidManifest.xml.
          * Must be called in Application's onCreate() or MainActivity's onCreate().
          */
-        fun register(context: Context) {
-            val appContext = context.applicationContext
-            val receiver = EngageBroadcastReceiver()
+        fun register(context: Context): EngageBroadcastReceiver {
+            registeredReceiver?.let { return it }
+            return synchronized(this) {
+                registeredReceiver?.let { return@synchronized it }
+                val appContext = context.applicationContext
+                val receiver = EngageBroadcastReceiver()
 
-            val filter = IntentFilter().apply {
-                addAction(Intents.ACTION_PUBLISH_RECOMMENDATION)
-                addAction(Intents.ACTION_PUBLISH_FEATURED)
-                addAction(Intents.ACTION_PUBLISH_CONTINUATION)
+                val filter = IntentFilter().apply {
+                    addAction(Intents.ACTION_PUBLISH_RECOMMENDATION)
+                    addAction(Intents.ACTION_PUBLISH_FEATURED)
+                    addAction(Intents.ACTION_PUBLISH_CONTINUATION)
+                }
+                ContextCompat.registerReceiver(
+                    appContext,
+                    receiver,
+                    filter,
+                    BroadcastReceiverPermissions.BROADCAST_REQUEST_DATA_PUBLISH_PERMISSION,
+                    null,
+                    ContextCompat.RECEIVER_EXPORTED
+                )
+                registeredReceiver = receiver
+                receiver
             }
-            ContextCompat.registerReceiver(
-                appContext,
-                receiver,
-                filter,
-                BroadcastReceiverPermissions.BROADCAST_REQUEST_DATA_PUBLISH_PERMISSION,
-                null,
-                ContextCompat.RECEIVER_EXPORTED
-            )
         }
     }
 }

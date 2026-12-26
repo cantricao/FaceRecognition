@@ -31,7 +31,6 @@ import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -44,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bumptech.glide.request.RequestOptions
 import com.example.detectionexample.config.Util
@@ -55,8 +55,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
 
 @OptIn(
     ExperimentalComposeUiApi::class,
@@ -76,14 +77,14 @@ fun LoadPhotoDialog(
     )
 
     fun createCustomImageFile(): Uri {
-        val timeStamp: String = DateFormat.getDateTimeInstance().format(Date())
+        val timeStamp: String = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val storageDir: File? = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
         val imageFile = File.createTempFile(
             "JPEG_${timeStamp}_",
             ".jpg",
             storageDir
         )
-        return FileProvider.getUriForFile(context, "com.example.detectionexample.fileprovider", imageFile)
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", imageFile)
     }
 
     var progressLoader by rememberSaveable { mutableStateOf(0.0f) }
@@ -94,12 +95,16 @@ fun LoadPhotoDialog(
     )
 
     val listOfUriAndTrackedObject by produceState(
-        initialValue = mutableListOf(),
+        initialValue = emptyList(),
         listOfUri
     ) {
-        value = listOfUri.map { uri ->
-            progressLoader += 1f / listOfUri.size
-            Pair(uri, viewModel.trackedObserver.value)
+        value = if (listOfUri.isEmpty()) {
+            emptyList()
+        } else {
+            listOfUri.mapIndexed { index, uri ->
+                progressLoader = (index + 1).toFloat() / listOfUri.size
+                Pair(uri, viewModel.trackedObserver.value)
+            }
         }
     }
 
@@ -121,13 +126,16 @@ fun LoadPhotoDialog(
                 .wrapContentHeight()
                 .imePadding(),
             onDismissRequest = {
+                isOpenDialog = false
                 viewModel.isProcessingFrame = true
             },
             title = {
                 Text(text = "Add Recognitions")
             },
             text = {
-                val trackedObjectsState by viewModel.trackedObserver.collectAsState(initial = listOf())
+                val trackedObjectsState by viewModel.trackedObserver.collectAsStateWithLifecycle(
+                    initialValue = listOf()
+                )
                 Column {
                     ListItem(
                         modifier = Modifier.clickable {
@@ -135,9 +143,10 @@ fun LoadPhotoDialog(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                             Toast.makeText(context, "Select ${listOfUri.size} images", Toast.LENGTH_SHORT).show()
-                        },
-                        headlineContent = { Text("Load Photos From Gallery") }
-                    )
+                        }
+                    ) {
+                        Text("Load Photos From Gallery")
+                    }
 
                     LinearProgressIndicator(
                         progress = { animatedProgressLoadImage },

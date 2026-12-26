@@ -3,7 +3,6 @@ package com.example.detectionexample.feature.video
 import android.content.Context
 import androidx.media3.cast.DefaultCastOptionsProvider
 import androidx.media3.common.DeviceInfo
-import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import com.example.detectionexample.feature.video.playback.FacePlaybackService
 import org.junit.Assert.assertEquals
@@ -18,7 +17,6 @@ import org.robolectric.annotation.Config
  * Unit tests verifying Jetpack Media3 CastPlayer integration, DefaultCastOptionsProvider,
  * and PlaybackService lifecycle under Robolectric.
  */
-@OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class Media3CastTest {

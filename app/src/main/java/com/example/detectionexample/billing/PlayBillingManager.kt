@@ -14,12 +14,15 @@ import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
+import com.android.billingclient.api.acknowledgePurchase
 import com.android.billingclient.api.queryProductDetails
 import com.android.billingclient.api.queryPurchasesAsync
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -68,7 +71,7 @@ class PlayBillingManager(
     private val _purchases = MutableStateFlow<List<Purchase>>(emptyList())
     val purchases: StateFlow<List<Purchase>> = _purchases.asStateFlow()
 
-    private val _billingEvents = MutableSharedFlow<String>()
+    private val _billingEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val billingEvents: SharedFlow<String> = _billingEvents.asSharedFlow()
 
     val billingClient: BillingClient by lazy {
@@ -132,22 +135,22 @@ class PlayBillingManager(
             }
             BillingClient.BillingResponseCode.USER_CANCELED -> {
                 Log.d(TAG, "User canceled purchase flow.")
-                externalScope.launch { _billingEvents.emit("Purchase canceled by user") }
+                _billingEvents.tryEmit("Purchase canceled by user")
             }
             BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> {
                 Log.d(TAG, "Item already owned.")
                 externalScope.launch {
                     refreshPurchases()
-                    _billingEvents.emit("Item is already owned")
+                    _billingEvents.tryEmit("Item is already owned")
                 }
             }
             BillingClient.BillingResponseCode.BILLING_UNAVAILABLE -> {
                 Log.w(TAG, "Billing unavailable: ${billingResult.debugMessage}")
-                externalScope.launch { _billingEvents.emit("Billing service unavailable") }
+                _billingEvents.tryEmit("Billing service unavailable")
             }
             else -> {
                 Log.e(TAG, "Purchases updated error ${billingResult.responseCode}: ${billingResult.debugMessage}")
-                externalScope.launch { _billingEvents.emit("Purchase error: ${billingResult.debugMessage}") }
+                _billingEvents.tryEmit("Purchase error: ${billingResult.debugMessage}")
             }
         }
     }
@@ -195,13 +198,15 @@ class PlayBillingManager(
 
             _productDetailsMap.value = detailsList.associateBy { it.productId }
             Log.d(TAG, "Loaded ${detailsList.size} product details via PBL 9.")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Exception querying products", e)
         }
     }
 
     /**
-     * Query active one-time products and subscriptions asynchronously.
+     * Query active one-time products and subscriptions asynchronously and acknowledge any unacknowledged purchases.
      */
     suspend fun refreshPurchases() {
         if (!billingClient.isReady) return
@@ -227,7 +232,12 @@ class PlayBillingManager(
                 allPurchases.addAll(subsResult.purchasesList)
             }
 
+            for (purchase in allPurchases) {
+                handlePurchase(purchase)
+            }
             _purchases.value = allPurchases
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Exception refreshing purchases", e)
         }
@@ -238,18 +248,15 @@ class PlayBillingManager(
      * Purchases not acknowledged within 3 days will be refunded.
      */
     private suspend fun handlePurchase(purchase: Purchase) {
-        if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED) {
-            if (!purchase.isAcknowledged) {
-                val acknowledgePurchaseParams = AcknowledgePurchaseParams.newBuilder()
-                    .setPurchaseToken(purchase.purchaseToken)
-                    .build()
-                billingClient.acknowledgePurchase(acknowledgePurchaseParams) { billingResult ->
-                    if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                        Log.d(TAG, "Purchase acknowledged successfully: ${purchase.orderId}")
-                    } else {
-                        Log.e(TAG, "Failed to acknowledge purchase: ${billingResult.debugMessage}")
-                    }
-                }
+        if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED && !purchase.isAcknowledged) {
+            val acknowledgePurchaseParams = AcknowledgePurchaseParams.newBuilder()
+                .setPurchaseToken(purchase.purchaseToken)
+                .build()
+            val billingResult = billingClient.acknowledgePurchase(acknowledgePurchaseParams)
+            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                Log.d(TAG, "Purchase acknowledged successfully: ${purchase.orderId}")
+            } else {
+                Log.e(TAG, "Failed to acknowledge purchase: ${billingResult.debugMessage}")
             }
         }
     }
@@ -266,8 +273,11 @@ class PlayBillingManager(
             .setProductDetails(productDetails)
 
         // For subscriptions, offerToken is mandatory in modern PBL
-        if (productDetails.productType == BillingClient.ProductType.SUBS && selectedOfferToken != null) {
-            productDetailsParamsBuilder.setOfferToken(selectedOfferToken)
+        if (productDetails.productType == BillingClient.ProductType.SUBS) {
+            val offerToken = selectedOfferToken ?: productDetails.subscriptionOfferDetails?.firstOrNull()?.offerToken
+            if (offerToken != null) {
+                productDetailsParamsBuilder.setOfferToken(offerToken)
+            }
         }
 
         val billingFlowParams = BillingFlowParams.newBuilder()
@@ -278,6 +288,7 @@ class PlayBillingManager(
     }
 
     fun destroy() {
+        externalScope.cancel()
         if (billingClient.isReady) {
             billingClient.endConnection()
         }

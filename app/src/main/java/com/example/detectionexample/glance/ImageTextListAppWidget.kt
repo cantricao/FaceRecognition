@@ -83,6 +83,8 @@ class ImageTextListAppWidget : GlanceAppWidget() {
         }
         runCatching {
             AppWidgetManager.getInstance(context)?.updateAppWidget(appWidgetId, fallback)
+        }.onFailure { error ->
+            android.util.Log.w("ImageTextListAppWidget", "Fallback widget update failed: ${error.message}")
         }
     }
 

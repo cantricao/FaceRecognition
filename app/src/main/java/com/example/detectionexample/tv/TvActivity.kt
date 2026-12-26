@@ -2,7 +2,6 @@ package com.example.detectionexample.tv
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
@@ -11,6 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.media3.common.util.UnstableApi
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.example.detectionexample.tv.model.TvMediaCatalog
 import com.example.detectionexample.tv.model.TvVideo
 import com.example.detectionexample.tv.screens.BrowseScreen
@@ -60,10 +62,13 @@ fun TvAppRoot(
 ) {
     var currentRoute by remember { mutableStateOf<TvRoute>(TvRoute.Browse) }
     val categories = remember { TvMediaCatalog.getCategorizedVideos() }
+    val navigationState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
 
-    BackHandler(enabled = currentRoute != TvRoute.Browse) {
-        currentRoute = TvRoute.Browse
-    }
+    NavigationBackHandler(
+        state = navigationState,
+        isBackEnabled = currentRoute != TvRoute.Browse,
+        onBackCompleted = { currentRoute = TvRoute.Browse }
+    )
 
     when (val route = currentRoute) {
         is TvRoute.Browse -> {

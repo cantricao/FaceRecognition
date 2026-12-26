@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -24,7 +24,6 @@ import androidx.compose.material3.ProgressIndicatorDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -37,6 +36,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.detectionexample.config.Util
 import com.example.detectionexample.viewmodels.AnalysisViewModel
@@ -60,7 +60,7 @@ fun AddPersonDialog(
         finishedListener = { viewModel.isProcessingFrame = true }
     )
 
-    val trackedObjectsState by viewModel.trackedObserver.collectAsState(initial = listOf())
+    val trackedObjectsState by viewModel.trackedObserver.collectAsStateWithLifecycle(initialValue = listOf())
     val gridState = rememberLazyGridState()
 
     val listOfFaceAndTrackedObject by produceState<List<FaceAndTrackedObject>>(
@@ -68,9 +68,11 @@ fun AddPersonDialog(
         trackedObjectsState
     ) {
         value = withContext(Dispatchers.Default) {
-            trackedObjectsState.map {
-                val face = Util.getCropBitmapByCPU(it.location, viewModel.processingBitmap)
-                FaceAndTrackedObject(face, it)
+            trackedObjectsState.mapNotNull { tracked ->
+                runCatching {
+                    val face = Util.getCropBitmapByCPU(tracked.location, viewModel.processingBitmap)
+                    FaceAndTrackedObject(face, tracked)
+                }.getOrNull()
             }
         }
     }
@@ -95,14 +97,14 @@ fun AddPersonDialog(
                     .fillMaxWidth()
                     .heightIn(max = 400.dp)
             ) {
-                items(
+                itemsIndexed(
                     items = listOfFaceAndTrackedObject,
-                    key = { item ->
+                    key = { index, item ->
                         val loc = item.trackedRecognition.location
-                        "${item.trackedRecognition.title}_${item.trackedRecognition.detectionConfidence}_${loc.left}"
+                        "${index}_${item.trackedRecognition.title}_${loc.left.toInt()}_${loc.top.toInt()}"
                     },
-                    contentType = { "face_item" }
-                ) { item ->
+                    contentType = { _, _ -> "face_item" }
+                ) { _, item ->
                     val bitmap = item.face
                     val trackedRecognition = item.trackedRecognition
                     Card(

@@ -5,6 +5,7 @@ import android.os.Build
 import android.util.Log
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -76,22 +77,24 @@ fun FaceRecognitionApp(
         startRoute = Screen.Camera,
         topLevelRoutes = setOf(Screen.Camera, Screen.Video, Screen.Chat)
     )
-    val navigator = remember { Navigator(navigationState) }
+    val navigator = remember(navigationState) { Navigator(navigationState) }
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
     }
 
-    val entryProvider = entryProvider<NavKey> {
-        entry<Screen.Camera> {
-            CameraPreview()
-        }
-        entry<Screen.Video> {
-            VideoPlayer(onBack = { navigator.goBack() })
-        }
-        entry<Screen.Chat> {
-            ChatScreen()
+    val entryProvider = remember(navigator) {
+        entryProvider<NavKey> {
+            entry<Screen.Camera> {
+                CameraPreview()
+            }
+            entry<Screen.Video> {
+                VideoPlayer(onBack = { navigator.goBack() })
+            }
+            entry<Screen.Chat> {
+                ChatScreen()
+            }
         }
     }
 
@@ -155,6 +158,7 @@ fun FaceRecognitionApp(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
+                    .displayCutoutPadding()
                     .padding(end = 16.dp, top = 8.dp),
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
             ) {

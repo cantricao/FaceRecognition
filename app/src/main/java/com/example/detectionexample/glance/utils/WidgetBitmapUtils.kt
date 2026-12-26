@@ -58,6 +58,7 @@ fun decodeDownsampledWidgetBitmap(
         inPreferredConfig = config
     }
     BitmapFactory.decodeFile(sourceFile.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     val bytesPerPixel = if (bounds.outConfig != null && bounds.outConfig != config) {
         4L
     } else {
@@ -105,8 +106,8 @@ fun decodeDownsampledWidgetBitmap(
     }
     val perImageCapBytes = calculateWidgetMemoryCapBytes(context) / max(1, distinctImageCount)
 
-    var curWidth = bitmap.width
-    var curHeight = bitmap.height
+    var curWidth = max(1, bitmap.width)
+    var curHeight = max(1, bitmap.height)
     var scale = 1.0f
 
     if (curWidth > targetWidthPx || curHeight > targetHeightPx) {
@@ -120,10 +121,33 @@ fun decodeDownsampledWidgetBitmap(
         curHeight = max(1, curHeight / 2)
     }
 
-    if (curWidth == bitmap.width && curHeight == bitmap.height && (bitmap.config == config || config == Bitmap.Config.ARGB_8888)) {
-        return bitmap
+    val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.config == Bitmap.Config.HARDWARE
+    val source = if (isHardware) {
+        bitmap.copy(Bitmap.Config.ARGB_8888, false)
+    } else {
+        bitmap
     }
-    return Bitmap.createScaledBitmap(bitmap, curWidth, curHeight, true)
+    return try {
+        val scaled = if (curWidth == source.width && curHeight == source.height) {
+            source
+        } else {
+            Bitmap.createScaledBitmap(source, curWidth, curHeight, true)
+        }
+        val needsConfigConversion = scaled.config != config && config != Bitmap.Config.ARGB_8888
+        if (needsConfigConversion) {
+            val converted = scaled.copy(config, false)
+            if (scaled !== source && scaled !== converted) {
+                scaled.recycle()
+            }
+            converted ?: scaled
+        } else {
+            scaled
+        }
+    } finally {
+        if (isHardware && source !== bitmap) {
+            source.recycle()
+        }
+    }
 }
 
 /**

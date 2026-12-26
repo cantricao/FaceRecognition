@@ -227,7 +227,7 @@ private fun FilledHorizontalListItem(
             provider = imageProvider,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = modifier.cornerRadius(imageCornerRadius).size(Dimensions.imageSize)
+            modifier = GlanceModifier.cornerRadius(imageCornerRadius).size(Dimensions.imageSize)
         )
     }
 
@@ -272,7 +272,7 @@ data class ImageTextListItemData(
     val title: String,
     val supportingText: String,
     val supportingImageBitmap: Bitmap? = null,
-    @DrawableRes val trailingIconButton: Int? = null,
+    @param:DrawableRes val trailingIconButton: Int? = null,
     val trailingIconButtonContentDescription: String? = null,
 )
 

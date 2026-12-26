@@ -26,8 +26,8 @@ import javax.inject.Singleton
  * Allows friction-free, OTP-less verification of user email addresses issued by Google Accounts.
  */
 @Singleton
-class VerifiedEmailManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+open class VerifiedEmailManager @Inject constructor(
+    @param:ApplicationContext private val context: Context,
     private val dataStore: DataStore<Preferences>,
 ) {
     companion object {
@@ -87,7 +87,12 @@ class VerifiedEmailManager @Inject constructor(
         }
     }
 
-    internal var credentialManager: CredentialManager = CredentialManager.create(context)
+    private var _credentialManager: CredentialManager? = null
+    internal var credentialManager: CredentialManager
+        get() = _credentialManager ?: CredentialManager.create(context).also { _credentialManager = it }
+        set(value) {
+            _credentialManager = value
+        }
 
     /**
      * Presents the Credential Manager system UI to the user to request their verified email and name.
@@ -96,7 +101,7 @@ class VerifiedEmailManager @Inject constructor(
      * @param customNonce Optional predefined nonce; generates a secure random nonce if null.
      */
     @OptIn(ExperimentalDigitalCredentialApi::class)
-    suspend fun requestVerifiedEmail(
+    open suspend fun requestVerifiedEmail(
         activityContext: Context,
         customNonce: String? = null,
     ): Result<VerifiedUserInfo> {
@@ -107,7 +112,7 @@ class VerifiedEmailManager @Inject constructor(
             val getDigitalCredentialOption = GetDigitalCredentialOption(requestJson = openId4vpRequest)
             val request = GetCredentialRequest(listOf(getDigitalCredentialOption))
 
-            Log.d(TAG, "Requesting Digital Credential with nonce: $nonce")
+            Log.d(TAG, "Requesting Digital Credential for verified email.")
             val result = credentialManager.getCredential(activityContext, request)
 
             when (val credential = result.credential) {
@@ -136,6 +141,8 @@ class VerifiedEmailManager @Inject constructor(
                     Result.failure(IllegalStateException(errorMsg))
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: GetCredentialException) {
             Log.w(TAG, "GetCredentialException during verified email retrieval: ${e.message}")
             Result.failure(e)
@@ -159,7 +166,16 @@ class VerifiedEmailManager @Inject constructor(
             }
 
             val vpToken = dataObject.getJSONObject("vp_token")
-            val credentialId = vpToken.keys().next()
+            val keys = vpToken.keys()
+            if (!keys.hasNext()) {
+                return VerifiedUserInfo(
+                    email = "",
+                    displayName = "",
+                    nonce = nonce,
+                    rawResponseJson = responseJsonString
+                )
+            }
+            val credentialId = keys.next()
             val rawSdJwt = vpToken.getJSONArray(credentialId).getString(0)
 
             val claims = SdJwtParser.parse(rawSdJwt)
@@ -201,6 +217,8 @@ class VerifiedEmailManager @Inject constructor(
                 preferences[KEY_VERIFIED_EMAIL] = email
                 preferences[KEY_VERIFIED_NAME] = displayName
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed to persist verified user preferences", e)
         }

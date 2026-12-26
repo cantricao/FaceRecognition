@@ -26,9 +26,7 @@ import android.hardware.camera2.CaptureRequest
 import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
-import androidx.camera.camera2.interop.Camera2CameraControl
-import androidx.camera.camera2.interop.CaptureRequestOptions
-import androidx.camera.core.AspectRatio
+import androidx.camera.camera2.interop.applyCamera2InteropAsync
 import androidx.camera.core.CameraEffect
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraSelector.LensFacing
@@ -52,7 +50,8 @@ import androidx.core.util.Consumer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
-import com.example.detectionexample.cameraeffect.ToneMappingSurfaceEffect
+import com.example.detectionexample.cameraeffect.VulkanImageEffect
+import com.example.detectionexample.cameraeffect.VulkanSurfaceEffect
 import com.example.detectionexample.config.CameraConfig
 import com.example.detectionexample.config.CameraConfig.TAG
 import com.example.detectionexample.models.TrackedRecognition
@@ -189,6 +188,8 @@ class CameraXViewModel @Inject constructor(application: Application) : AndroidVi
             cameraLensToSelector(currentCameraUiState.cameraLens)
         } else {
             try {
+                // LifecycleCameraController does not yet accept ExtensionSessionConfig directly.
+                @Suppress("DEPRECATION")
                 extManager.getExtensionEnabledCameraSelector(
                     cameraLensToSelector(currentCameraUiState.cameraLens),
                     currentCameraUiState.extensionMode
@@ -214,7 +215,8 @@ class CameraXViewModel @Inject constructor(application: Application) : AndroidVi
         cameraController.bindToLifecycle(lifecycleOwner)
 
         val effects = mutableSetOf<CameraEffect>()
-        effects.add(ToneMappingSurfaceEffect(trackedObjectsState))
+        effects.add(VulkanSurfaceEffect(trackedObjectsState))
+        effects.add(VulkanImageEffect(trackedObjectsState))
         cameraController.setEffects(effects)
 
         applyManualSettings(currentCameraUiState.manualSettings)
@@ -246,25 +248,24 @@ class CameraXViewModel @Inject constructor(application: Application) : AndroidVi
     private fun applyManualSettings(settings: CameraManualSettings) {
         try {
             val cameraControl = cameraController.cameraControl ?: return
-            val camera2Control = Camera2CameraControl.from(cameraControl)
-            val builder = CaptureRequestOptions.Builder()
-
-            if (settings.isManualMode) {
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-                builder.setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, settings.iso)
-                builder.setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, settings.exposureTimeNs)
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
-                builder.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, settings.focusDistance)
-            } else {
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
-                builder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AF_MODE,
-                    CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                )
+            cameraControl.applyCamera2InteropAsync {
+                if (settings.isManualMode) {
+                    setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+                    setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, settings.iso)
+                    setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, settings.exposureTimeNs)
+                    setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                    setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, settings.focusDistance)
+                } else {
+                    setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
+                    setCaptureRequestOption(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                    )
+                }
+            }
+            if (!settings.isManualMode) {
                 cameraControl.setExposureCompensationIndex(settings.exposureCompensation)
             }
-
-            camera2Control.setCaptureRequestOptions(builder.build())
             cameraControl.setZoomRatio(settings.zoomRatio)
         } catch (ise: IllegalStateException) {
             Log.w(TAG, "Failed to apply manual settings: ${ise.message}", ise)
@@ -399,7 +400,12 @@ class CameraXViewModel @Inject constructor(application: Application) : AndroidVi
     }
 
     fun setAnalysis(analyzer: ImageAnalysis.Analyzer) {
-        cameraController.imageAnalysisTargetSize = CameraController.OutputSize(AspectRatio.RATIO_4_3)
+        cameraController.imageAnalysisResolutionSelector =
+            androidx.camera.core.resolutionselector.ResolutionSelector.Builder()
+                .setAspectRatioStrategy(
+                    androidx.camera.core.resolutionselector.AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                )
+                .build()
         cameraController.imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
         cameraController.setImageAnalysisAnalyzer(Dispatchers.Default.asExecutor(), analyzer)
         if (!cameraController.isImageAnalysisEnabled) {

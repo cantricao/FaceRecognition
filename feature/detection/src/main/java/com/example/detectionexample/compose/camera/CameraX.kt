@@ -46,16 +46,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,7 +74,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -81,7 +81,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.request.RequestOptions
 import com.example.detectionexample.compose.adaptive.FormFactorPreviews
@@ -99,6 +101,7 @@ import com.example.detectionexample.uistate.RecordState
 import com.example.detectionexample.viewmodels.AnalysisViewModel
 import com.example.detectionexample.viewmodels.CameraXViewModel
 import com.example.detectionexample.views.DetectionDrawable
+import com.example.detectionexample.vulkan.NativeVisionBridge
 import com.skydoves.landscapist.glide.GlideImage
 import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
@@ -131,7 +134,7 @@ fun CameraPreview(
     val isWideScreen = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
             configuration.screenWidthDp >= 600
 
-    val trackedObjectsState = viewModel.trackedObserver.collectAsState()
+    val trackedObjectsState = viewModel.trackedObserver.collectAsStateWithLifecycle()
     val drawable = remember { DetectionDrawable(trackedObjectsState, 0, 0) }
 
     val previewView = remember {
@@ -172,7 +175,7 @@ fun CameraPreview(
 
     var cameraState by remember { mutableStateOf(CameraUiState()) }
 
-    LaunchedEffect(cameraViewModel.cameraUiState) {
+    LaunchedEffect(cameraViewModel.cameraUiState, lifecycleOwner) {
         cameraViewModel.cameraUiState.collectLatest { state ->
             when (state.cameraState) {
                 MediaState.NOT_READY -> cameraViewModel.initializeCamera()
@@ -196,18 +199,25 @@ fun CameraPreview(
         }
     }
 
-    val videoRecordEvent by cameraViewModel.recordState.collectAsState(initial = RecordState.IDLE)
+    val videoRecordEvent by cameraViewModel.recordState.collectAsStateWithLifecycle(initialValue = RecordState.IDLE)
 
     DisposableEffect(previewView, drawable) {
-        previewView.overlay.add(drawable)
+        val useSoftwareOverlay = !NativeVisionBridge.isVulkanReady()
+        if (useSoftwareOverlay) {
+            previewView.overlay.add(drawable)
+        }
         onDispose {
-            previewView.overlay.remove(drawable)
+            if (useSoftwareOverlay) {
+                previewView.overlay.remove(drawable)
+            }
         }
     }
 
     LaunchedEffect(viewModel.trackedObserver) {
         viewModel.trackedObserver.collect {
-            drawable.invalidateSelf()
+            if (!NativeVisionBridge.isVulkanReady()) {
+                drawable.invalidateSelf()
+            }
         }
     }
 
@@ -303,7 +313,7 @@ fun CameraPreview(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TooltipBox(
-                positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                 tooltip = { PlainTooltip { Text("Toggle telemetry inspector (T)") } },
                 state = rememberTooltipState()
             ) {
@@ -320,7 +330,7 @@ fun CameraPreview(
             }
 
             TooltipBox(
-                positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                 tooltip = { PlainTooltip { Text("Manual camera controls (M)") } },
                 state = rememberTooltipState()
             ) {
@@ -393,7 +403,7 @@ fun CameraPreview(
             ) {
                 // Record Button
                 TooltipBox(
-                    positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                     tooltip = {
                         PlainTooltip {
                             Text(
@@ -431,7 +441,7 @@ fun CameraPreview(
 
                 // Shutter Button
                 TooltipBox(
-                    positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                     tooltip = { PlainTooltip { Text("Take photo (Space)") } },
                     state = rememberTooltipState()
                 ) {
@@ -452,7 +462,7 @@ fun CameraPreview(
 
                 // Switch Camera Lens Button
                 TooltipBox(
-                    positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                    positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                     tooltip = { PlainTooltip { Text("Switch camera lens (C)") } },
                     state = rememberTooltipState()
                 ) {
@@ -527,7 +537,7 @@ fun CameraPreview(
                 ) {
                     // Record Button (Start / Stop)
                     TooltipBox(
-                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                         tooltip = {
                             PlainTooltip {
                                 Text(
@@ -583,7 +593,7 @@ fun CameraPreview(
 
                     // Shutter Button (Capture Photo)
                     TooltipBox(
-                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                         tooltip = { PlainTooltip { Text("Take photo (Space)") } },
                         state = rememberTooltipState()
                     ) {
@@ -605,7 +615,7 @@ fun CameraPreview(
 
                     // Switch Camera Lens Button
                     TooltipBox(
-                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                         tooltip = { PlainTooltip { Text("Switch camera lens (C)") } },
                         state = rememberTooltipState()
                     ) {
@@ -771,10 +781,12 @@ fun ManualSettingsCard(
             if (settings.isManualMode) {
                 // ISO Slider
                 Text(text = "ISO Sensitivity: ${settings.iso}", style = MaterialTheme.typography.labelSmall)
+                val isoState = remember {
+                    SliderState(value = settings.iso.toFloat(), trackRange = 100f..3200f)
+                }.apply { value = settings.iso.toFloat() }
                 Slider(
-                    value = settings.iso.toFloat(),
-                    onValueChange = { onSettingsChange(settings.copy(iso = it.toInt())) },
-                    valueRange = 100f..3200f
+                    state = isoState,
+                    onValueChange = { onSettingsChange(settings.copy(iso = it.toInt())) }
                 )
 
                 // Exposure Time Slider (ms)
@@ -783,10 +795,12 @@ fun ManualSettingsCard(
                     text = "Exposure Time: ${String.format(Locale.US, "%.1f", expMs)} ms",
                     style = MaterialTheme.typography.labelSmall
                 )
+                val expState = remember {
+                    SliderState(value = expMs, trackRange = 1f..100f)
+                }.apply { value = expMs }
                 Slider(
-                    value = expMs,
-                    onValueChange = { onSettingsChange(settings.copy(exposureTimeNs = (it * 1_000_000).toLong())) },
-                    valueRange = 1f..100f
+                    state = expState,
+                    onValueChange = { onSettingsChange(settings.copy(exposureTimeNs = (it * 1_000_000).toLong())) }
                 )
 
                 // Focus Distance Slider
@@ -794,10 +808,12 @@ fun ManualSettingsCard(
                     text = "Focus Distance: ${String.format(Locale.US, "%.2f", settings.focusDistance)}",
                     style = MaterialTheme.typography.labelSmall
                 )
+                val focusState = remember {
+                    SliderState(value = settings.focusDistance, trackRange = 0.0f..10.0f)
+                }.apply { value = settings.focusDistance }
                 Slider(
-                    value = settings.focusDistance,
-                    onValueChange = { onSettingsChange(settings.copy(focusDistance = it)) },
-                    valueRange = 0.0f..10.0f
+                    state = focusState,
+                    onValueChange = { onSettingsChange(settings.copy(focusDistance = it)) }
                 )
             } else {
                 // Exposure Compensation Index for Auto Mode
@@ -805,11 +821,12 @@ fun ManualSettingsCard(
                     text = "Exposure Compensation: ${settings.exposureCompensation}",
                     style = MaterialTheme.typography.labelSmall
                 )
+                val evState = remember {
+                    SliderState(value = settings.exposureCompensation.toFloat(), steps = 7, trackRange = -4f..4f)
+                }.apply { value = settings.exposureCompensation.toFloat() }
                 Slider(
-                    value = settings.exposureCompensation.toFloat(),
-                    onValueChange = { onSettingsChange(settings.copy(exposureCompensation = it.toInt())) },
-                    valueRange = -4f..4f,
-                    steps = 7
+                    state = evState,
+                    onValueChange = { onSettingsChange(settings.copy(exposureCompensation = it.toInt())) }
                 )
             }
         }

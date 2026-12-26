@@ -34,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -56,14 +55,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.cast.MediaRouteButton
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
@@ -89,7 +88,7 @@ val sampleVideoUri: Uri = Uri.parse("asset:///face-demographics-walking-and-paus
  * - Uses Material3 Player composable (androidx.media3.ui.compose.material3.Player)
  * - Forces recomposition on playback location shifts using key(deviceInfo)
  */
-@OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoPlayer(
     modifier: Modifier = Modifier,
@@ -196,7 +195,7 @@ fun VideoPlayer(
         viewModel.needUpdateTrackerImageSourceInfo = true
     }
 
-    val videoRecordEvent = videoViewModel.recordState.collectAsState()
+    val videoRecordEvent = videoViewModel.recordState.collectAsStateWithLifecycle()
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(Unit) {
@@ -326,7 +325,7 @@ fun VideoPlayer(
 /**
  * Controls section featuring MediaRouteButton composable placed alongside playback & record controls.
  */
-@OptIn(ExperimentalMaterial3Api::class, UnstableApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CastAndPlaybackControls(
     videoViewModel: VideoViewModel,
@@ -359,7 +358,9 @@ private fun CastAndPlaybackControls(
 
         // Video Recording Control
         TooltipBox(
-            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+            positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+                androidx.compose.material3.TooltipAnchorPosition.Above
+            ),
             tooltip = {
                 PlainTooltip {
                     Text(
@@ -397,7 +398,6 @@ private fun CastAndPlaybackControls(
 /**
  * Connects to MediaSessionService using MediaController and handles lifecycle release.
  */
-@OptIn(UnstableApi::class)
 @Composable
 private fun rememberMediaController(
     serviceClass: Class<out MediaSessionService> = FacePlaybackService::class.java,
@@ -456,7 +456,6 @@ private fun rememberDeviceInfo(player: Player?): DeviceInfo? {
     return deviceInfo
 }
 
-@OptIn(UnstableApi::class)
 @FormFactorPreviews
 @Composable
 private fun VideoPlayerAdaptivePreview() {

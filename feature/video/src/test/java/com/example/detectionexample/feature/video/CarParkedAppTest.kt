@@ -3,7 +3,6 @@ package com.example.detectionexample.feature.video
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import com.example.detectionexample.feature.video.playback.CarAwarePlayer
 import com.example.detectionexample.feature.video.playback.CarUtils
@@ -20,7 +19,6 @@ import org.robolectric.annotation.Config
  * - AN-1: In-app back affordance decision logic depending on FEATURE_AUTOMOTIVE and FEATURE_DISPLAY_COMPATIBILITY
  * - DD-2, DD-3, MC-1: Driving distraction optimizations stripping COMMAND_PLAY_PAUSE and preventing playback while in motion
  */
-@OptIn(UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class CarParkedAppTest {

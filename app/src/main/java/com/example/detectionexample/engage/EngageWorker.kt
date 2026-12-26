@@ -52,6 +52,8 @@ class EngageWorker(
                     Log.w(TAG, "Cluster type $intendedClusterType is not available on this device.")
                     return Result.failure()
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error checking service availability", e)
                 return Result.failure()
@@ -81,10 +83,6 @@ class EngageWorker(
 
     private suspend fun publishFeatured(): Result {
         val featuredItem = getFeaturedData()
-        if (featuredItem == null) {
-            Log.d(TAG, "No featured data available to publish.")
-            return Result.success()
-        }
 
         val request = clusterRequestFactory.constructFeaturedClusterRequest(featuredItem)
         val publishTask: Task<Void> = client.publishFeaturedCluster(request)
@@ -118,6 +116,8 @@ class EngageWorker(
                 publishTask.await()
                 updatePublishStatus(AppEngagePublishStatusCode.NOT_PUBLISHED_REQUIRES_SIGN_IN)
                 Result.success()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (publishException: Exception) {
                 handlePublishException(publishException)
             }
@@ -185,6 +185,8 @@ class EngageWorker(
             publishTask.await()
             updatePublishStatus(AppEngagePublishStatusCode.PUBLISHED)
             Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (publishException: Exception) {
             handlePublishException(publishException)
         }

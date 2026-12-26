@@ -34,6 +34,8 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var restoreCredentialManager: RestoreCredentialManager
 
+    private var controllableInsetsListener: android.view.WindowInsetsController.OnControllableInsetsChangedListener? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -47,11 +49,13 @@ class MainActivity : ComponentActivity() {
                 window.attributes.layoutInDisplayCutoutMode = cutoutMode
             }
             // Track controllable system bar insets so vehicle climate and system bars remain visible (AR-1)
-            window.insetsController?.addOnControllableInsetsChangedListener { _, typeMask ->
+            val listener = android.view.WindowInsetsController.OnControllableInsetsChangedListener { _, typeMask ->
                 Log.d(TAG, "Controllable insets changed: $typeMask")
             }
+            controllableInsetsListener = listener
+            window.insetsController?.addOnControllableInsetsChangedListener(listener)
         }
-        validateIncomingIntent(intent)
+        validateIncomingIntent(intent)?.let { intent = it }
 
         lifecycleScope.launch {
             initiateTier2RestoreCredentials()
@@ -85,18 +89,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onNewIntent(newIntent: Intent) {
-        super.onNewIntent(newIntent)
-        // Keep active intent reference updated
-        intent = newIntent
-        validateIncomingIntent(newIntent)
+    override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            controllableInsetsListener?.let { listener ->
+                window.insetsController?.removeOnControllableInsetsChangedListener(listener)
+            }
+            controllableInsetsListener = null
+        }
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // Keep active intent reference updated with sanitized copy
+        validateIncomingIntent(intent)?.let { this.intent = it }
     }
 
     /**
      * Validates and sanitizes incoming intents to prevent intent redirection and unauthorized flag propagation.
      */
-    private fun validateIncomingIntent(incomingIntent: Intent?) {
-        if (incomingIntent == null) return
+    private fun validateIncomingIntent(incomingIntent: Intent?): Intent? {
+        if (incomingIntent == null) return null
 
         // 1. Guard against unauthorized URI permission grant bypass
         val dangerousUriFlags = (
@@ -114,11 +127,11 @@ class MainActivity : ComponentActivity() {
         // 2. Allowlist launcher action
         val action = incomingIntent.action
         if (action == null || action == Intent.ACTION_MAIN) {
-            return
+            return incomingIntent
         }
 
         // 3. Sanitize any dynamic or nested intent extras via AndroidX IntentSanitizer
-        try {
+        return try {
             val sanitizer = IntentSanitizer.Builder()
                 .allowComponent(ComponentName(this, MainActivity::class.java))
                 .allowAction(Intent.ACTION_MAIN)
@@ -129,6 +142,7 @@ class MainActivity : ComponentActivity() {
             sanitizer.sanitizeByThrowing(incomingIntent)
         } catch (e: SecurityException) {
             Log.w(TAG, "Blocked unauthorized incoming intent parameters", e)
+            Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)
         }
     }
 

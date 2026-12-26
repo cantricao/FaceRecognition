@@ -30,5 +30,5 @@ sealed class CameraUiAction {
     object ToggleManualControlsClick : CameraUiAction()
     data class UpdateManualSettings(val settings: CameraManualSettings) : CameraUiAction()
     data class SetCaptureFormat(val format: CaptureFormat) : CameraUiAction()
-    data class SelectCameraExtension(@ExtensionMode.Mode val extension: Int) : CameraUiAction()
+    data class SelectCameraExtension(@param:ExtensionMode.Mode val extension: Int) : CameraUiAction()
 }

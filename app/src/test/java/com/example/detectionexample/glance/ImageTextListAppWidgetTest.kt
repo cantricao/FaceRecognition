@@ -36,7 +36,7 @@ class ImageTextListAppWidgetTest {
     fun receiver_hasCorrectGlanceAppWidget() {
         val receiver = ImageTextListAppWidgetReceiver()
         assertNotNull(receiver.glanceAppWidget)
-        assertTrue(receiver.glanceAppWidget is ImageTextListAppWidget)
+        assertEquals(ImageTextListAppWidget::class, receiver.glanceAppWidget::class)
     }
 
     @Test

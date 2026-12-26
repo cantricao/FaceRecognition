@@ -16,9 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat.startActivity
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
-import com.google.accompanist.permissions.PermissionsRequired
 import com.google.accompanist.permissions.rememberMultiplePermissionsState
 
 @OptIn(ExperimentalPermissionsApi::class)
@@ -32,26 +30,27 @@ fun Permission(
 ) {
     // Track if the user doesn't want to see the rationale any more.
     var doNotShowRationale by rememberSaveable { mutableStateOf(false) }
+    var hasRequestedPermission by rememberSaveable { mutableStateOf(false) }
 
     val cameraPermissionState = rememberMultiplePermissionsState(listPermission)
 
-    PermissionsRequired(
-        multiplePermissionsState = cameraPermissionState,
-        permissionsNotGrantedContent = {
-            if (doNotShowRationale) {
-                onPermissionNotAvailable()
-            } else {
-                Rationale(
-                    onDoNotShowRationale = { doNotShowRationale = true },
-                    onRequestPermission = { cameraPermissionState.launchMultiplePermissionRequest() },
-                    explanation = explanation,
-                    modifier = modifier
-                )
-            }
-        },
-        permissionsNotAvailableContent = onPermissionNotAvailable,
-        content = onPermissionGrant
-    )
+    when {
+        cameraPermissionState.allPermissionsGranted -> onPermissionGrant()
+        doNotShowRationale || (hasRequestedPermission && !cameraPermissionState.shouldShowRationale) -> {
+            onPermissionNotAvailable()
+        }
+        else -> {
+            Rationale(
+                onDoNotShowRationale = { doNotShowRationale = true },
+                onRequestPermission = {
+                    hasRequestedPermission = true
+                    cameraPermissionState.launchMultiplePermissionRequest()
+                },
+                explanation = explanation,
+                modifier = modifier
+            )
+        }
+    }
 }
 
 @Composable
@@ -99,7 +98,7 @@ fun PermissionNotAvailableContent(
                 ).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                startActivity(context, settingsIntent, null)
+                context.startActivity(settingsIntent)
             }) {
                 Text("Setting")
             }
