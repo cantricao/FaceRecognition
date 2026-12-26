@@ -2,10 +2,13 @@ package com.example.detectionexample.extractor
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.hardware.HardwareBuffer
+import android.os.Build
 import android.util.Log
 import com.example.detectionexample.config.DeviceType
 import com.example.detectionexample.core.common.util.traceSection
 import com.example.detectionexample.litert.LiteRtEnvironment
+import com.example.detectionexample.vulkan.NativeVisionBridge
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.LiteRtException
@@ -35,6 +38,9 @@ open class TfliteExtractor(
     private val inputs = mutableListOf<TensorBuffer>()
     private val outputs = mutableListOf<TensorBuffer>()
 
+    @Volatile
+    private var nativeLiteRtHandle: Long = 0L
+
     private val imageProcessor: ImageProcessor by lazy {
         ImageProcessor.Builder()
             .add(ResizeOp(imageSizeY, imageSizeX, ResizeOp.ResizeMethod.NEAREST_NEIGHBOR))
@@ -44,12 +50,24 @@ open class TfliteExtractor(
 
     init {
         executor.submit {
+            if (device == DeviceType.VULKAN && NativeVisionBridge.ensureVulkanReady()) {
+                nativeLiteRtHandle = NativeVisionBridge.createLiteRtEngine(
+                    context.assets,
+                    modelPath,
+                    NativeVisionBridge.DELEGATE_VULKAN
+                )
+                if (nativeLiteRtHandle != 0L) {
+                    Log.d(TAG, "Initialized native LiteRT Vulkan AHardwareBuffer extractor for $modelPath")
+                    return@submit
+                }
+                Log.w(TAG, "Native Vulkan extractor unavailable, falling back to LiteRT JVM")
+            }
             try {
                 val options = when (device) {
                     DeviceType.CPU -> CompiledModel.Options(Accelerator.CPU).apply {
                         cpuOptions = CompiledModel.CpuOptions(numThreads = numberOfThread)
                     }
-                    DeviceType.GPU, DeviceType.NNAPI -> {
+                    DeviceType.GPU, DeviceType.VULKAN -> {
                         CompiledModel.Options(Accelerator.GPU, Accelerator.CPU)
                     }
                     DeviceType.NPU -> {
@@ -104,26 +122,72 @@ open class TfliteExtractor(
         }.get()
     }
 
+    /**
+     * Zero-copy face embedding extraction directly from an AGSL-cropped AHardwareBuffer.
+     */
+    fun extractFromHardwareBuffer(hardwareBuffer: HardwareBuffer): FloatArray? {
+        val handle = nativeLiteRtHandle
+        if (handle == 0L || !NativeVisionBridge.isVulkanReady()) {
+            return null
+        }
+        return traceSection("LiteRT:Extractor:AhwbZeroCopy") {
+            NativeVisionBridge.extractLiteRtAhwb(handle, hardwareBuffer)
+        }
+    }
+
     fun extractImage(image: Bitmap): FloatArray {
+        check(!executor.isShutdown) { "Extractor executor is already shut down" }
+        val handle = nativeLiteRtHandle
+        if (handle != 0L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            image.config == Bitmap.Config.HARDWARE
+        ) {
+            val nativeEmb = image.hardwareBuffer.use { hb ->
+                extractFromHardwareBuffer(hb)
+            }
+            if (nativeEmb != null) {
+                return nativeEmb
+            }
+        }
         return executor.submit(
             Callable {
-            val cm = model ?: error("Model is not initialized or closed")
-            val pixels = traceSection("LiteRT:Extractor:Preprocess") {
-                val tensorImage = imageProcessor.process(TensorImage.fromBitmap(image))
-                (tensorImage.tensorBuffer as? TensorBufferFloat)?.floatArray
-                    ?: tensorImage.tensorBuffer.floatArray
+                val cm = model ?: error("Model is not initialized or closed")
+                val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    image.config == Bitmap.Config.HARDWARE
+                val softwareBitmap = if (isHardware) {
+                    image.copy(Bitmap.Config.ARGB_8888, false)
+                } else {
+                    image
+                }
+                val pixels = try {
+                    traceSection("LiteRT:Extractor:Preprocess") {
+                        val tensorImage = imageProcessor.process(TensorImage.fromBitmap(softwareBitmap))
+                        (tensorImage.tensorBuffer as? TensorBufferFloat)?.floatArray
+                            ?: tensorImage.tensorBuffer.floatArray
+                    }
+                } finally {
+                    if (isHardware && softwareBitmap !== image) {
+                        softwareBitmap.recycle()
+                    }
+                }
+                val expectedSize = imageSizeX * imageSizeY * 3
+                require(pixels.size == expectedSize) {
+                    "Expected input tensor size $expectedSize floats, got ${pixels.size}"
+                }
+                inputs[0].writeFloat(pixels)
+                traceSection("LiteRT:Extractor:Inference") {
+                    cm.run(inputs, outputs)
+                }
+                outputs[0].readFloat()
             }
-            inputs[0].writeFloat(pixels)
-            traceSection("LiteRT:Extractor:Inference") {
-                cm.run(inputs, outputs)
-            }
-            outputs[0].readFloat()
-        }
         ).get()
     }
 
     private fun closeInternal() {
         try {
+            if (nativeLiteRtHandle != 0L) {
+                NativeVisionBridge.destroyLiteRtEngine(nativeLiteRtHandle)
+                nativeLiteRtHandle = 0L
+            }
             (inputs + outputs).forEach { it.close() }
             inputs.clear()
             outputs.clear()

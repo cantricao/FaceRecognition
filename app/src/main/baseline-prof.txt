@@ -31,8 +31,8 @@ HSPLcom/example/detectionexample/viewmodels/AnalysisViewModel;-><init>(Lcom/exam
 HSPLcom/example/detectionexample/viewmodels/AnalysisViewModel;->observeTrackedObject(JZLkotlinx/coroutines/flow/Flow;)V
 
 # ML Detectors & Extractors
-Lcom/example/detectionexample/detector/BlazeFaceTfliteDetector;
-HSPLcom/example/detectionexample/detector/BlazeFaceTfliteDetector;-><init>(Landroid/content/Context;Ljava/lang/String;Lcom/example/detectionexample/detector/TfliteDetectorHelper$DetectorListener;)V
+Lcom/example/detectionexample/detector/ScrfdTfliteDetector;
+HSPLcom/example/detectionexample/detector/ScrfdTfliteDetector;-><init>(Landroid/content/Context;Ljava/lang/String;Lcom/example/detectionexample/config/DeviceType;Lcom/example/detectionexample/detector/TfliteDetectorHelper$DetectorListener;)V
 Lcom/example/detectionexample/detector/FaceYuNetOpencvDetector;
 Lcom/example/detectionexample/detector/MobilenetSSDTfliteDetector;
 Lcom/example/detectionexample/detector/TfliteDetectorHelper;

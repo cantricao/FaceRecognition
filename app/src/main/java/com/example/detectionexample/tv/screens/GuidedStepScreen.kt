@@ -95,7 +95,7 @@ fun GuidedStepScreen(
             horizontalAlignment = Alignment.Start
         ) {
             val options = listOf(
-                "Standard Mode: BlazeFace + MobileFaceNet with balanced accuracy and frame rate." to "Recommended for standard living room or monitoring office.",
+                "Standard Mode: SCRFD-500M TFLite + MobileFaceNet with balanced accuracy and frame rate." to "Recommended for standard living room or monitoring office.",
                 "High Precision Mode: Multi-angle face embedding matching with confidence threshold >= 90%." to "Best for perimeter security and high-security access control points.",
                 "Low Bandwidth Mode: Downsampled stream inference optimized for Wi-Fi TV setups." to "Preserves local network bandwidth while logging recognized visitors."
             )

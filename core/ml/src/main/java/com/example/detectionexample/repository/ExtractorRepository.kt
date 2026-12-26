@@ -2,6 +2,7 @@ package com.example.detectionexample.repository
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.hardware.HardwareBuffer
 import com.example.detectionexample.config.DeviceType
 import com.example.detectionexample.config.ModelConfig
 import com.example.detectionexample.extractor.TfliteExtractor
@@ -11,7 +12,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class ExtractorRepository @Inject constructor(@ApplicationContext val context: Context) : Closeable {
+class ExtractorRepository @Inject constructor(@param:ApplicationContext val context: Context) : Closeable {
     private var device: DeviceType = ModelConfig.EXTRACTOR_DEFAULT_DEVICE
     private var modelName = ModelConfig.EXTRACTOR_DEFAULT_MODEL
 
@@ -19,6 +20,10 @@ class ExtractorRepository @Inject constructor(@ApplicationContext val context: C
 
     fun extractImage(bitmap: Bitmap): FloatArray {
         return _extractor.extractImage(bitmap)
+    }
+
+    fun extractFromHardwareBuffer(hardwareBuffer: HardwareBuffer): FloatArray? {
+        return _extractor.extractFromHardwareBuffer(hardwareBuffer)
     }
 
     override fun close() {

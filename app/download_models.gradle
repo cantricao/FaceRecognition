@@ -10,21 +10,9 @@ task downloadModelFile0(type: Download) {
     overwrite false
 }
 
-task downloadModelFile1(type: Download) {
-    src 'https://raw.githubusercontent.com/androidx/media/release/demos/gl/src/main/assets/bitmap_overlay_video_processor_fragment.glsl'
-    dest project.ext.ASSET_DIR + '/bitmap_overlay_video_processor_fragment.glsl'
-    overwrite false
-}
-
-task downloadModelFile2(type: Download) {
-    src 'https://raw.githubusercontent.com/androidx/media/release/demos/gl/src/main/assets/bitmap_overlay_video_processor_vertex.glsl'
-    dest project.ext.ASSET_DIR + '/bitmap_overlay_video_processor_vertex.glsl'
-    overwrite false
-}
-
-task downloadModelFile3(type: Download) {
-    src 'https://github.com/pillarpond/face-recognizer-android/raw/master/app/src/main/assets/face_detection_front.tflite'
-    dest project.ext.ASSET_DIR + '/face_detection_front.tflite'
+task downloadScrfdTflite(type: Download) {
+    src 'https://raw.githubusercontent.com/PYChih/scrFDOnlyInference/main/models/scrfd500m_480x640_float32.tflite'
+    dest project.ext.ASSET_DIR + '/scrfd500m_480x640_float32.tflite'
     overwrite false
 }
 
@@ -40,11 +28,38 @@ task downloadModelFile5(type: Download) {
     overwrite false
 }
 
-task downloadModelFile6(type: Download) {
-    src 'https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx'
-    dest project.ext.ASSET_DIR + '/face_detection_yunet_2022mar.onnx'
+task downloadYuNet2026May(type: Download) {
+    src 'https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2026may.onnx'
+    dest project.ext.ASSET_DIR + '/face_detection_yunet_2026may.onnx'
     overwrite false
 }
 
-preBuild.dependsOn downloadModelFile, downloadModelFile0, downloadModelFile1, downloadModelFile2,
-        downloadModelFile3, downloadModelFile4, downloadModelFile5, downloadModelFile6
+task downloadNcnnScrfd25gParam(type: Download) {
+    src 'https://raw.githubusercontent.com/nihui/ncnn-android-scrfd/master/app/src/main/assets/scrfd_2.5g_kps-opt2.param'
+    dest project.ext.ASSET_DIR + '/scrfd_2.5g_kps-opt2.param'
+    overwrite false
+}
+
+task downloadNcnnScrfd25gBin(type: Download) {
+    src 'https://raw.githubusercontent.com/nihui/ncnn-android-scrfd/master/app/src/main/assets/scrfd_2.5g_kps-opt2.bin'
+    dest project.ext.ASSET_DIR + '/scrfd_2.5g_kps-opt2.bin'
+    overwrite false
+}
+
+task downloadNcnnScrfdParam(type: Download) {
+    src 'https://raw.githubusercontent.com/nihui/ncnn-android-scrfd/master/app/src/main/assets/scrfd_500m_kps-opt2.param'
+    dest project.ext.ASSET_DIR + '/scrfd_500m_kps-opt2.param'
+    overwrite false
+}
+
+task downloadNcnnScrfdBin(type: Download) {
+    src 'https://raw.githubusercontent.com/nihui/ncnn-android-scrfd/master/app/src/main/assets/scrfd_500m_kps-opt2.bin'
+    dest project.ext.ASSET_DIR + '/scrfd_500m_kps-opt2.bin'
+    overwrite false
+}
+
+preBuild.dependsOn downloadModelFile, downloadModelFile0,
+        downloadScrfdTflite,
+        downloadModelFile4, downloadModelFile5, downloadYuNet2026May,
+        downloadNcnnScrfd25gParam, downloadNcnnScrfd25gBin,
+        downloadNcnnScrfdParam, downloadNcnnScrfdBin

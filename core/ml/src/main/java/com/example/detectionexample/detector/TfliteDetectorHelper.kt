@@ -17,12 +17,15 @@ package com.example.detectionexample.detector
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.hardware.HardwareBuffer
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.example.detectionexample.config.DeviceType
 import com.example.detectionexample.core.common.util.traceSection
 import com.example.detectionexample.litert.LiteRtEnvironment
 import com.example.detectionexample.models.Recognition
+import com.example.detectionexample.vulkan.NativeVisionBridge
 import com.google.ai.edge.litert.Accelerator
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.LiteRtException
@@ -33,6 +36,7 @@ import com.google.ai.edge.litert.support.image.TensorImage
 import com.google.ai.edge.litert.support.image.ops.ResizeOp
 import com.google.ai.edge.litert.support.tensorbuffer.TensorBufferFloat
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -51,8 +55,13 @@ abstract class TfliteDetectorHelper(
     protected val inputs = mutableListOf<TensorBuffer>()
     protected val outputs = mutableListOf<TensorBuffer>()
 
+    @Volatile
+    protected var nativeLiteRtHandle: Long = 0L
+
     abstract val imageSizeX: Int
     abstract val imageSizeY: Int
+    protected open val normalizeStd: Float = 127.5f
+    protected open val isScrfd: Boolean = false
 
     protected var imageWidth: Int = 0
     protected var imageHeight: Int = 0
@@ -69,7 +78,7 @@ abstract class TfliteDetectorHelper(
     private val imageProcessor by lazy {
         ImageProcessor.Builder()
             .add(ResizeOp(imageSizeY, imageSizeX, ResizeOp.ResizeMethod.NEAREST_NEIGHBOR))
-            .add(NormalizeOp(127.5f, 127.5f))
+            .add(NormalizeOp(127.5f, normalizeStd))
             .build()
     }
 
@@ -94,6 +103,10 @@ abstract class TfliteDetectorHelper(
 
     private fun closeInternal() {
         try {
+            if (nativeLiteRtHandle != 0L) {
+                NativeVisionBridge.destroyLiteRtEngine(nativeLiteRtHandle)
+                nativeLiteRtHandle = 0L
+            }
             (inputs + outputs).forEach { it.close() }
             inputs.clear()
             outputs.clear()
@@ -106,11 +119,24 @@ abstract class TfliteDetectorHelper(
 
     private fun setupObjectDetector() {
         closeInternal()
+        if (currentDelegate == DeviceType.VULKAN && NativeVisionBridge.ensureVulkanReady()) {
+            nativeLiteRtHandle = NativeVisionBridge.createLiteRtEngine(
+                context.assets,
+                modelName,
+                NativeVisionBridge.DELEGATE_VULKAN
+            )
+            if (nativeLiteRtHandle != 0L) {
+                Log.d(TAG, "Initialized LiteRT C++ Vulkan AHardwareBuffer engine for $modelName")
+                return
+            }
+            Log.w(TAG, "Native Vulkan LiteRT engine unavailable for $modelName, falling back to LiteRT JVM")
+        }
+
         val options = when (currentDelegate) {
             DeviceType.CPU -> CompiledModel.Options(Accelerator.CPU).apply {
                 cpuOptions = CompiledModel.CpuOptions(numThreads = numThreads)
             }
-            DeviceType.GPU, DeviceType.NNAPI -> {
+            DeviceType.GPU, DeviceType.VULKAN -> {
                 CompiledModel.Options(Accelerator.GPU, Accelerator.CPU)
             }
             DeviceType.NPU -> {
@@ -170,7 +196,50 @@ abstract class TfliteDetectorHelper(
         }
     }
 
+    override fun detectInHardwareBuffer(
+        hardwareBuffer: HardwareBuffer,
+        rotationDegrees: Int,
+        mirrorHorizontal: Boolean
+    ): Pair<HardwareBuffer?, List<Recognition>>? {
+        val handle = nativeLiteRtHandle
+        if (handle == 0L || !NativeVisionBridge.isVulkanReady()) {
+            return null
+        }
+        val uprightHb = NativeVisionBridge.convertCameraAhwbToRgba(
+            hardwareBuffer,
+            rotationDegrees,
+            mirrorHorizontal
+        ) ?: return null
+
+        val startMs = SystemClock.uptimeMillis()
+        val scoreThresh = if (isScrfd) {
+            (threshold / 100f).coerceIn(
+                0.50f,
+                0.99f
+            )
+        } else {
+            (threshold / 100f).coerceIn(0.1f, 0.99f)
+        }
+        val packed = NativeVisionBridge.detectLiteRtAhwb(handle, uprightHb, isScrfd, scoreThresh)
+        val elapsedMs = SystemClock.uptimeMillis() - startMs
+        val detections = NativeVisionBridge.unpackDetections(
+            packed = packed,
+            labels = labels,
+            defaultTitle = if (isScrfd) "" else "unknown"
+        )
+        imageWidth = uprightHb.width
+        imageHeight = uprightHb.height
+        objectDetectorListener?.onResults(
+            MutableStateFlow(detections),
+            elapsedMs,
+            uprightHb.height,
+            uprightHb.width
+        )
+        return uprightHb to detections
+    }
+
     override fun detectInImage(image: Bitmap) {
+        if (executor.isShutdown) return
         executor.submit {
             if (imageDetector == null) {
                 setupObjectDetector()
@@ -182,12 +251,29 @@ abstract class TfliteDetectorHelper(
             imageWidth = image.width
             imageHeight = image.height
 
-            val tensorImage = traceSection("LiteRT:Detector:Preprocess") {
-                val processed = imageProcessor.process(TensorImage.fromBitmap(image))
-                val pixels = (processed.tensorBuffer as? TensorBufferFloat)?.floatArray
-                    ?: processed.tensorBuffer.floatArray
-                inputs[0].writeFloat(pixels)
-                processed
+            val isHardware = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                image.config == Bitmap.Config.HARDWARE
+            val softwareBitmap = if (isHardware) {
+                image.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                image
+            }
+            val tensorImage = try {
+                traceSection("LiteRT:Detector:Preprocess") {
+                    val processed = imageProcessor.process(TensorImage.fromBitmap(softwareBitmap))
+                    val pixels = (processed.tensorBuffer as? TensorBufferFloat)?.floatArray
+                        ?: processed.tensorBuffer.floatArray
+                    val expectedSize = imageSizeX * imageSizeY * 3
+                    require(pixels.size == expectedSize) {
+                        "Expected input tensor size $expectedSize floats, got ${pixels.size}"
+                    }
+                    inputs[0].writeFloat(pixels)
+                    processed
+                }
+            } finally {
+                if (isHardware && softwareBitmap !== image) {
+                    softwareBitmap.recycle()
+                }
             }
 
             traceSection("LiteRT:Detector:Inference") {

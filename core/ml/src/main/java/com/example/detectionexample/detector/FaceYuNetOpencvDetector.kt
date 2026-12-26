@@ -4,9 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.RectF
+import android.hardware.HardwareBuffer
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.example.detectionexample.models.Recognition
+import com.example.detectionexample.vulkan.NativeVisionBridge
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.opencv.android.OpenCVLoader
@@ -25,46 +28,118 @@ class FaceYuNetOpencvDetector(
     private val objectDetectorListener: TfliteDetectorHelper.DetectorListener?
 ) : DetectorDataSource {
 
-    private val imageDetector: FaceDetectorYN
+    private var imageDetector: FaceDetectorYN? = null
     private val imageSize = Size(320.0, 320.0)
+    private var nativeAhwbHandle: Long = 0L
 
     private val result: Mat = Mat()
     private var inputImage = Mat()
     private val listOfPoints = mutableListOf<PointF>()
 
     init {
-        val yunet = getPath("face_detection_yunet_2022mar.onnx", context)
-
-//        DNN_BACKEND_VKCOM - DNN_TARGET_VULKAN,
-//        DNN_BACKEND_OPENCV - DNN_TARGET_CPU, DNN_TARGET_OPENCL_FP16, DNN_TARGET_OPENCL
-//        DNN_BACKEND_TIMVX - DNN_TARGET_NPU
-        imageDetector = FaceDetectorYN.create(
-            yunet, "", imageSize,
-            0.9f, 0.3f, 5000,
-            Dnn.DNN_BACKEND_OPENCV, Dnn.DNN_TARGET_OPENCL
-        )
-        Log.d(TAG, "Loaded model success")
+        val yunet = getPath(
+            com.example.detectionexample.config.ModelConfig.YUNET_MODEL_NAME,
+            context
+        ).orEmpty()
+        if (yunet.isNotEmpty()) {
+            nativeAhwbHandle = NativeVisionBridge.createOpenCvDetector(yunet, 0.7f)
+            if (nativeAhwbHandle == 0L) {
+                try {
+                    imageDetector = FaceDetectorYN.create(
+                        yunet, "", imageSize,
+                        0.9f, 0.3f, 5000,
+                        Dnn.DNN_BACKEND_OPENCV, Dnn.DNN_TARGET_OPENCL
+                    )
+                } catch (e: UnsatisfiedLinkError) {
+                    Log.w(TAG, "OpenCV Java fallback unavailable: ${e.message}")
+                }
+            }
+            Log.d(TAG, "Loaded YuNet 2026may model (nativeAhwb=${nativeAhwbHandle != 0L})")
+        }
     }
 
     companion object {
         const val TAG = "YNetFace"
         init {
-            if (!OpenCVLoader.initDebug()) {
-                Log.e("OpenCV", "Unable to load OpenCV!")
-            } else {
-                Log.d("OpenCV", "OpenCV loaded Successfully!")
+            try {
+                if (!OpenCVLoader.initLocal()) {
+                    Log.e("OpenCV", "Unable to load OpenCV!")
+                } else {
+                    Log.d("OpenCV", "OpenCV loaded Successfully!")
+                }
+            } catch (e: UnsatisfiedLinkError) {
+                Log.w("OpenCV", "OpenCV native libs unavailable on host JVM: ${e.message}")
             }
         }
     }
 
+    override fun detectInHardwareBuffer(
+        hardwareBuffer: HardwareBuffer,
+        rotationDegrees: Int,
+        mirrorHorizontal: Boolean
+    ): Pair<HardwareBuffer?, List<Recognition>>? {
+        if (nativeAhwbHandle == 0L) return null
+        val uprightHb = NativeVisionBridge.convertCameraAhwbToRgba(
+            hardwareBuffer,
+            rotationDegrees,
+            mirrorHorizontal
+        ) ?: return null
+        val startMs = SystemClock.uptimeMillis()
+        val packed = NativeVisionBridge.detectOpenCvAhwb(nativeAhwbHandle, uprightHb)
+        val elapsedMs = SystemClock.uptimeMillis() - startMs
+        val detections = NativeVisionBridge.unpackDetections(packed, defaultTitle = "Face")
+        objectDetectorListener?.onResults(
+            MutableStateFlow(detections),
+            elapsedMs,
+            uprightHb.height,
+            uprightHb.width
+        )
+        return uprightHb to detections
+    }
+
     override fun detectInImage(image: Bitmap) {
+        if (nativeAhwbHandle != 0L && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            image.config == Bitmap.Config.HARDWARE
+        ) {
+            val startMs = SystemClock.uptimeMillis()
+            val detections = image.hardwareBuffer.use { hb ->
+                NativeVisionBridge.unpackDetections(
+                    NativeVisionBridge.detectOpenCvAhwb(nativeAhwbHandle, hb),
+                    defaultTitle = "Face"
+                )
+            }
+            val elapsedMs = SystemClock.uptimeMillis() - startMs
+            objectDetectorListener?.onResults(
+                MutableStateFlow(detections),
+                elapsedMs,
+                image.height,
+                image.width
+            )
+            return
+        }
+
+        val detector = imageDetector ?: run {
+            objectDetectorListener?.onResults(MutableStateFlow(emptyList()), 0L, image.height, image.width)
+            return
+        }
         var inferenceTime = SystemClock.uptimeMillis()
-        Utils.bitmapToMat(image, inputImage)
-        Log.d(TAG, "put image to model successes")
-        Imgproc.resize(inputImage, inputImage, imageSize)
-        Imgproc.cvtColor(inputImage, inputImage, Imgproc.COLOR_BGRA2RGB)
-        imageDetector.detect(inputImage, result)
-        Log.d(TAG, "get result")
+        val softwareBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            image.config == Bitmap.Config.HARDWARE
+        ) {
+            image.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            image
+        }
+        try {
+            Utils.bitmapToMat(softwareBitmap, inputImage)
+            Imgproc.resize(inputImage, inputImage, imageSize)
+            Imgproc.cvtColor(inputImage, inputImage, Imgproc.COLOR_BGRA2RGB)
+            detector.detect(inputImage, result)
+        } finally {
+            if (softwareBitmap !== image) {
+                softwareBitmap.recycle()
+            }
+        }
         listOfPoints.clear()
         inferenceTime = SystemClock.uptimeMillis() - inferenceTime
 
@@ -77,7 +152,9 @@ class FaceYuNetOpencvDetector(
     }
 
     override fun clearObjectDetector() {
-        // Native YuNet detector handles its own lifecycle in JNI
+        val handle = nativeAhwbHandle
+        nativeAhwbHandle = 0L
+        NativeVisionBridge.destroyOpenCvDetector(handle)
     }
 
     // Upload file to storage and return a path.
