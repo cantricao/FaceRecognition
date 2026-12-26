@@ -4,11 +4,173 @@ plugins {
     id 'dagger.hilt.android.plugin'
 }
 
+def nativeSdkDir = layout.buildDirectory.dir("native-sdks")
+
+configurations {
+    litertAar {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
 android {
     namespace 'com.example.detectionexample.core.ml'
+    ndkVersion '30.0.16248370'
+
+    defaultConfig {
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared",
+                        "-DANDROID_PLATFORM=android-26",
+                        "-DNATIVE_SDK_DIR=${nativeSdkDir.get().asFile.absolutePath}",
+                        "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384"
+                cppFlags "-O3 -fvisibility=hidden"
+            }
+        }
+    }
+
+    buildFeatures {
+        prefab true
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.31.6"
+        }
+    }
 
     androidResources {
-        noCompress 'tflite', 'onnx'
+        noCompress 'tflite', 'onnx', 'param', 'bin', 'spv'
+    }
+
+    packaging {
+        jniLibs {
+            excludes += ['**/libLiteRt.so']
+        }
+    }
+
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            returnDefaultValues = true
+        }
+    }
+}
+
+def litertAarFiles = configurations.litertAar
+def litertVersion = '2.5.0'
+def litertCachedZip = file('/tmp/sdk_inspect/litert_cc_sdk_2.5.0.zip')
+def ncnnCachedZip = file('/tmp/sdk_inspect/ncnn-20261020-full-source.zip')
+
+tasks.register('prepareNativeSdks') {
+    def outDirProvider = nativeSdkDir
+    def aarFileCollection = litertAarFiles
+    def cachedLiteRt = litertCachedZip
+    def cachedNcnn = ncnnCachedZip
+    def targetLiteRtVer = litertVersion
+
+    outputs.dir(outDirProvider)
+
+    doLast {
+        def outDir = outDirProvider.get().asFile
+        outDir.mkdirs()
+
+        // 1. LiteRT C/C++ headers SDK (v2.5.0 - fixes cpu_options/xnnpack & zero-read NPU cache keys)
+        def litertDest = new File(outDir, "litert_cc_sdk_${targetLiteRtVer}")
+        if (!new File(litertDest, 'litert/c/litert_compiled_model.h').exists()) {
+            def zipFile = cachedLiteRt.exists() ? cachedLiteRt : new File(outDir, "litert_cc_sdk_${targetLiteRtVer}.zip")
+            if (!zipFile.exists()) {
+                new URL("https://github.com/google-ai-edge/LiteRT/releases/download/v${targetLiteRtVer}/litert_cc_sdk.zip").withInputStream { input ->
+                    zipFile.withOutputStream { output -> output << input }
+                }
+            }
+            def unpackDir = new File(outDir, "litert_unpack_${targetLiteRtVer}")
+            unpackDir.mkdirs()
+            new java.util.zip.ZipFile(zipFile).withCloseable { zf ->
+                zf.entries().each { entry ->
+                    if (!entry.isDirectory()) {
+                        def target = new File(unpackDir, entry.name)
+                        target.parentFile.mkdirs()
+                        zf.getInputStream(entry).withCloseable { ins ->
+                            target.withOutputStream { os -> os << ins }
+                        }
+                    }
+                }
+            }
+            def nested = new File(unpackDir, 'litert_cc_sdk')
+            if (nested.exists()) {
+                litertDest.deleteDir()
+                nested.renameTo(litertDest)
+                unpackDir.deleteDir()
+            } else {
+                litertDest.deleteDir()
+                unpackDir.renameTo(litertDest)
+            }
+        }
+        def buildConfigHeader = new File(litertDest, 'litert/build_common/build_config.h')
+        if (!buildConfigHeader.exists()) {
+            buildConfigHeader.parentFile.mkdirs()
+            buildConfigHeader.text = """#ifndef LITERT_BUILD_COMMON_BUILD_CONFIG_H_
+#define LITERT_BUILD_COMMON_BUILD_CONFIG_H_
+#define LITERT_BUILD_CONFIG_DISABLE_GPU 0
+#define LITERT_BUILD_CONFIG_DISABLE_NPU 0
+#endif
+"""
+        }
+
+        // 2. Extract libLiteRt.so link stubs for arm64-v8a & x86_64 from litert AAR
+        def aarFile = aarFileCollection.singleFile
+        def jniOutDir = new File(outDir, "litert-jni-${targetLiteRtVer}")
+        ['arm64-v8a', 'x86_64'].each { abi ->
+            def soOut = new File(jniOutDir, "${abi}/libLiteRt.so")
+            if (!soOut.exists()) {
+                new java.util.zip.ZipFile(aarFile).withCloseable { zf ->
+                    def entry = zf.getEntry("jni/${abi}/libLiteRt.so")
+                    if (entry == null) {
+                        throw new GradleException("libLiteRt.so missing for ABI ${abi} in ${aarFile}")
+                    }
+                    soOut.parentFile.mkdirs()
+                    zf.getInputStream(entry).withCloseable { ins ->
+                        soOut.withOutputStream { os -> os << ins }
+                    }
+                }
+            }
+        }
+
+        // 3. NCNN full source (20261020) so libncnn.a is built with NDK r30 & ANDROID_PLATFORM=android-26
+        //    (enabling __ANDROID_API__ >= 26 VkAndroidHardwareBufferImageAllocator & ImportAndroidHardwareBufferPipeline)
+        def ncnnDest = new File(outDir, 'ncnn-20261020-full-source')
+        if (!new File(ncnnDest, 'src/CMakeLists.txt').exists()) {
+            def zipFile = cachedNcnn.exists() ? cachedNcnn : new File(outDir, 'ncnn-20261020-full-source.zip')
+            if (!zipFile.exists()) {
+                new URL('https://github.com/Tencent/ncnn/releases/download/20261020/ncnn-20261020-full-source.zip').withInputStream { input ->
+                    zipFile.withOutputStream { output -> output << input }
+                }
+            }
+            ncnnDest.mkdirs()
+            new java.util.zip.ZipFile(zipFile).withCloseable { zf ->
+                zf.entries().each { entry ->
+                    if (!entry.isDirectory()) {
+                        def target = new File(ncnnDest, entry.name)
+                        target.parentFile.mkdirs()
+                        zf.getInputStream(entry).withCloseable { ins ->
+                            target.withOutputStream { os -> os << ins }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+tasks.configureEach { t ->
+    if (t.name.startsWith('configureCMake') || t.name.startsWith('buildCMake') || t.name == 'preBuild') {
+        t.dependsOn('prepareNativeSdks')
     }
 }
 
@@ -20,12 +182,12 @@ dependencies {
     implementation libs.litert
     implementation libs.litert.gpu
     implementation libs.litert.support
+    litertAar libs.litert
     implementation libs.mlkit.face.detection
     implementation libs.opencv
 
     implementation libs.hilt.android
     ksp libs.hilt.compiler
-    implementation libs.gpuimage
 
     testImplementation libs.junit
     testImplementation libs.mockk

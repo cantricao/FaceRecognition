@@ -11,6 +11,13 @@ android {
     buildFeatures {
         compose true
     }
+
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            returnDefaultValues = true
+        }
+    }
 }
 
 dependencies {
@@ -49,10 +56,11 @@ dependencies {
     implementation libs.androidx.lifecycle.viewmodel.compose
 
     implementation libs.landscapist.glide
-    implementation libs.gpuimage
 
-    annotationProcessor libs.auto.value
-    compileOnly libs.auto.value
+    // Unit testing
+    testImplementation libs.junit
+    testImplementation libs.mockk
+    testImplementation libs.robolectric
 }
 
 tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {

@@ -6,7 +6,11 @@ plugins {
 
 android {
     namespace 'com.example.detectionexample.wear'
-    compileSdk 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId "com.example.detectionexample.wear"
@@ -36,11 +40,14 @@ android {
     }
 
     kotlin {
-        jvmToolchain(17)
+        compilerOptions {
+            jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        }
     }
 
     buildFeatures {
         compose true
+        buildConfig true
     }
 
     packaging {
@@ -84,6 +91,13 @@ dependencies {
     implementation libs.androidx.compose.remote.tooling.preview
     implementation libs.androidx.wear.compose.remote.material3
 
+    // Firebase AI Logic (Gemini Developer API) & App Check
+    implementation platform(libs.firebase.bom)
+    implementation libs.firebase.ai
+    implementation libs.firebase.appcheck.playintegrity
+    implementation libs.firebase.appcheck.debug
+    implementation libs.kotlinx.coroutines.play.services
+
     // Navigation 3
     implementation libs.androidx.navigation3.runtime
     implementation libs.androidx.navigation3.ui
@@ -92,5 +106,10 @@ dependencies {
     // Testing
     testImplementation libs.junit
     testImplementation libs.androidx.test.core
+    testImplementation libs.kotlinx.coroutines.test
     testImplementation libs.robolectric
+}
+
+if (file('google-services.json').exists() || file('src/debug/google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
 }

@@ -1,21 +1,21 @@
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 buildscript {
     ext {
-        kotlin_version = '2.2.10'
-        compose_version = '1.4.7'
-        compose_version_ui = '1.4.3'
-        lifecycle_version = "2.6.1"
-        arch_version = "2.1.0"
-        camerax_version = '1.6.2'
-        hilt_version = '2.60.1'
+        kotlin_version = '2.5.0'
+        compose_version = '1.13.1'
+        compose_version_ui = '1.13.1'
+        lifecycle_version = "2.11.1"
+        arch_version = "2.2.0"
+        camerax_version = '1.7.0'
+        hilt_version = '2.61'
         nav_version = "2.5.3"
-        nav3_version = "1.2.0"
-        lifecycle_viewmodel_nav3_version = "2.11.0"
+        nav3_version = "1.2.2"
+        lifecycle_viewmodel_nav3_version = "2.11.1"
         navigationevent_version = "1.2.0"
-        opencv_version = '4.5.3.0'
-        work_version = '2.8.1'
-        appsearch_version = "1.1.0-alpha02"
-        media3_version = "1.11.1"
+        opencv_version = '5.1.0'
+        work_version = '2.12.0'
+        appsearch_version = "1.1.0"
+        media3_version = "1.11.2"
         detekt_version = "1.23.8"
     }
     repositories {
@@ -23,15 +23,16 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:9.1.0'
+        classpath 'com.android.tools.build:gradle:9.5.3'
         classpath "com.google.dagger:hilt-android-gradle-plugin:$hilt_version"
         classpath "androidx.navigation:navigation-safe-args-gradle-plugin:$nav_version"
         classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlin_version"
         classpath "org.jetbrains.kotlin:kotlin-serialization:$kotlin_version"
-        classpath "com.google.devtools.ksp:symbol-processing-gradle-plugin:2.3.6"
+        classpath "com.google.devtools.ksp:symbol-processing-gradle-plugin:2.3.16"
         classpath 'de.undercouch:gradle-download-task:5.7.0'
         classpath 'com.android.compose.screenshot:screenshot-test-gradle-plugin:0.0.1-alpha16'
         classpath "io.gitlab.arturbosch.detekt:detekt-gradle-plugin:$detekt_version"
+        classpath "com.google.gms:google-services:4.6.0"
     }
 }
 
@@ -39,7 +40,7 @@ apply plugin: 'io.gitlab.arturbosch.detekt'
 apply plugin: 'jacoco'
 
 jacoco {
-    toolVersion = "0.8.11"
+    toolVersion = "0.8.16"
 }
 
 detekt {
@@ -59,7 +60,7 @@ tasks.withType(io.gitlab.arturbosch.detekt.Detekt).configureEach {
 
 dependencies {
     detektPlugins "io.gitlab.arturbosch.detekt:detekt-formatting:$detekt_version"
-    detektPlugins "io.nlopez.compose.rules:detekt:0.4.22"
+    detektPlugins "io.nlopez.compose.rules:detekt:0.4.28"
 }
 
 subprojects {
@@ -67,14 +68,29 @@ subprojects {
     apply plugin: 'jacoco'
 
     jacoco {
-        toolVersion = "0.8.11"
+        toolVersion = "0.8.16"
+    }
+
+    configurations.configureEach {
+        resolutionStrategy {
+            force "org.jetbrains.kotlin:kotlin-metadata-jvm:$kotlin_version"
+            dependencySubstitution {
+                substitute(module('com.google.ai.edge.litert:litert'))
+                    .using(module('com.google.ai.edge.litert:litert-ynnpack:2.5.0'))
+                    .because('litert-ynnpack is the drop-in LiteRT runtime with YNNPACK CPU SIMD required by litertlm-android 0.21.0')
+            }
+        }
     }
 
     plugins.withId('com.android.library') {
         android {
-            compileSdk = 37
+            compileSdk {
+                version = release(37) {
+                    minorApiLevel = 2
+                }
+            }
             defaultConfig {
-                minSdk = 24
+                minSdk = 26
                 consumerProguardFiles 'consumer-rules.pro'
             }
             compileOptions {
@@ -91,9 +107,13 @@ subprojects {
 
     plugins.withId('com.android.application') {
         android {
-            compileSdk = 37
+            compileSdk {
+                version = release(37) {
+                    minorApiLevel = 2
+                }
+            }
             defaultConfig {
-                minSdk = 24
+                minSdk = 26
                 targetSdk = 37
             }
             compileOptions {
@@ -125,7 +145,7 @@ subprojects {
 
     dependencies {
         detektPlugins "io.gitlab.arturbosch.detekt:detekt-formatting:$detekt_version"
-        detektPlugins "io.nlopez.compose.rules:detekt:0.4.22"
+        detektPlugins "io.nlopez.compose.rules:detekt:0.4.28"
     }
 }
 

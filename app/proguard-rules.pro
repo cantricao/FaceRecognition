@@ -18,8 +18,7 @@
 # ------------------------------------------------------------------------------
 # 2. KOTLIN & COROUTINES
 # ------------------------------------------------------------------------------
--dontwarn kotlinx.coroutines.**
--keep,allowoptimization,allowshrinking,allowobfuscation class kotlin.coroutines.Continuation
+# kotlinx-coroutines bundles its own consumer R8 keep rules.
 
 # ------------------------------------------------------------------------------
 # 3. KOTLINX SERIALIZATION
@@ -44,6 +43,7 @@
 # ------------------------------------------------------------------------------
 # 4. DOMAIN ENTITIES & DATA CLASSES
 # ------------------------------------------------------------------------------
+# Enum values()/valueOf() and Parcelable CREATOR are kept by proguard-android-optimize.txt.
 -keep class com.example.detectionexample.models.** { *; }
 -keepclassmembers class com.example.detectionexample.models.** {
     <fields>;
@@ -62,26 +62,11 @@
     <init>(...);
 }
 
--keepclassmembers enum * {
-    public static **[] values();
-    public static ** valueOf(java.lang.String);
-}
-
--keepclassmembers class * implements android.os.Parcelable {
-    public static final ** CREATOR;
-}
-
 # ------------------------------------------------------------------------------
 # 5. ROOM DATABASE & DAOS
 # ------------------------------------------------------------------------------
--keep class * extends androidx.room.RoomDatabase
--keep @androidx.room.Entity class *
--keep @androidx.room.Dao interface *
--keep class * extends androidx.room.EntityDeletionOrUpdateAdapter { *; }
--keep class * extends androidx.room.EntityInsertionAdapter { *; }
--keep class * extends androidx.room.SharedSQLiteStatement { *; }
--keep class *_Impl { *; }
--dontwarn androidx.room.paging.**
+# Room 3.0 generates its own consumer keep rules for Database/Dao/_Impl classes.
+-dontwarn androidx.room3.paging.**
 
 # ------------------------------------------------------------------------------
 # 6. DAGGER HILT
@@ -106,20 +91,18 @@
     native <methods>;
 }
 
+-keep class com.example.detectionexample.vulkan.NativeVisionBridge { *; }
+
 -keep class org.opencv.** { *; }
 -keepclassmembers class org.opencv.** { *; }
 -dontwarn org.opencv.**
 
 # ------------------------------------------------------------------------------
-# 9. LITERT / TENSORFLOW LITE
+# 9. LITERT
 # ------------------------------------------------------------------------------
 -keep class com.google.ai.edge.litert.** { *; }
 -keepclassmembers class com.google.ai.edge.litert.** { *; }
 -dontwarn com.google.ai.edge.litert.**
-
--keep class org.tensorflow.lite.** { *; }
--keepclassmembers class org.tensorflow.lite.** { *; }
--dontwarn org.tensorflow.lite.**
 
 # ------------------------------------------------------------------------------
 # 10. ANDROIDX APPFUNCTIONS
@@ -137,7 +120,6 @@
 -keep class com.google.ai.edge.litertlm.** { *; }
 -keepclassmembers class com.google.ai.edge.litertlm.** { *; }
 -dontwarn com.google.ai.edge.litertlm.**
--keep class com.example.detectionexample.chat.** { *; }
 
 # ------------------------------------------------------------------------------
 # 12. ML KIT GENAI PROMPT API & STRUCTURED OUTPUT
