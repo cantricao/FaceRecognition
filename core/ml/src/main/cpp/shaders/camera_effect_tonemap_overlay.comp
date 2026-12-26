@@ -1,0 +1,127 @@
+#version 450
+#pragma shader_stage(compute)
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+struct GpuDetection {
+    vec4 rectNorm;       // left, top, right, bottom in [0, 1]
+    vec4 color;          // rgba in [0, 1]
+    vec4 params;         // confidence [0..1], strokeWidthPx, cornerRadiusPx, landmarkCount
+    vec2 landmarks[10];  // normalized [0, 1]
+};
+
+layout(binding = 0) uniform sampler2D uCameraSampler;
+layout(binding = 1, rgba8) uniform writeonly image2D uOutImage;
+layout(std430, binding = 2) readonly buffer OverlaySsbo {
+    uint count;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+    GpuDetection boxes[32];
+} uOverlay;
+
+layout(push_constant) uniform PushConstants {
+    mat4 texTransform;
+    vec4 toneParams;     // x: exposure, y: contrast, z: saturation, w: vignette
+    uint outWidth;
+    uint outHeight;
+    uint flipY;
+    uint pad;
+} pc;
+
+float sdRoundedBox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+vec3 acesToneMap(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+vec3 applyToneMapping(vec3 color, vec2 uv) {
+    float exposure = max(pc.toneParams.x, 0.01);
+    float contrast = pc.toneParams.y;
+    float saturation = pc.toneParams.z;
+    float vignette = pc.toneParams.w;
+
+    vec3 mapped = acesToneMap(color * exposure);
+    // Blend gently with original so camera preview stays natural while protecting highlights
+    color = mix(color, mapped, 0.35);
+
+    color = (color - 0.5) * contrast + 0.5;
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = mix(vec3(luma), color, saturation);
+
+    if (vignette > 0.0) {
+        float dist = length(uv - vec2(0.5)) * 1.4142;
+        color *= clamp(1.0 - vignette * dist * dist, 0.0, 1.0);
+    }
+
+    return clamp(color, 0.0, 1.0);
+}
+
+void main() {
+    uint gx = gl_GlobalInvocationID.x;
+    uint gy = gl_GlobalInvocationID.y;
+    if (gx >= pc.outWidth || gy >= pc.outHeight) {
+        return;
+    }
+
+    vec2 res = vec2(float(pc.outWidth), float(pc.outHeight));
+    vec2 screenUv = (vec2(gx, gy) + 0.5) / res;
+    vec2 sampleUv = pc.flipY != 0u ? vec2(screenUv.x, 1.0 - screenUv.y) : screenUv;
+    vec2 transformedUv = (pc.texTransform * vec4(sampleUv, 0.0, 1.0)).xy;
+
+    vec3 rgb = texture(uCameraSampler, clamp(transformedUv, vec2(0.0), vec2(1.0))).rgb;
+    rgb = applyToneMapping(rgb, screenUv);
+
+    vec2 px = vec2(float(gx) + 0.5, float(gy) + 0.5);
+    uint boxCount = min(uOverlay.count, 32u);
+
+    for (uint i = 0u; i < boxCount; ++i) {
+        GpuDetection det = uOverlay.boxes[i];
+        vec2 pMin = det.rectNorm.xy * res;
+        vec2 pMax = det.rectNorm.zw * res;
+        vec2 halfSize = max((pMax - pMin) * 0.5, vec2(1.0));
+        vec2 center = (pMin + pMax) * 0.5;
+
+        float strokeW = max(det.params.y, 1.5);
+        float maxRadius = min(halfSize.x, halfSize.y);
+        float radius = clamp(det.params.z, 2.0, maxRadius);
+        float conf = clamp(det.params.x, 0.0, 1.0);
+
+        float d = sdRoundedBox(px - center, halfSize, radius);
+        float borderAlpha = 1.0 - smoothstep(0.0, 1.5, abs(d) - strokeW * 0.5);
+        rgb = mix(rgb, det.color.rgb, borderAlpha * det.color.a);
+
+        // Top confidence bar directly above box
+        float barHeight = max(strokeW * 1.8, 5.0);
+        float barTop = pMin.y - barHeight - 4.0;
+        float barBottom = pMin.y - 4.0;
+        if (barTop >= 0.0 && px.y >= barTop && px.y <= barBottom && px.x >= pMin.x && px.x <= pMax.x) {
+            float fillX = pMin.x + (pMax.x - pMin.x) * conf;
+            vec3 barColor = px.x <= fillX ? det.color.rgb : vec3(0.08, 0.08, 0.08);
+            float barAlpha = px.x <= fillX ? 0.90 : 0.45;
+            rgb = mix(rgb, barColor, barAlpha);
+        }
+
+        // Anti-aliased SDF facial landmarks
+        uint lmCount = min(uint(det.params.w + 0.5), 10u);
+        float lmRadius = max(strokeW * 1.35, 3.5);
+        for (uint l = 0u; l < lmCount; ++l) {
+            vec2 lmPx = det.landmarks[l] * res;
+            float distLm = length(px - lmPx);
+            float dotAlpha = 1.0 - smoothstep(lmRadius - 1.0, lmRadius + 0.5, distLm);
+            if (dotAlpha > 0.0) {
+                rgb = mix(rgb, det.color.rgb, dotAlpha);
+            }
+        }
+    }
+
+    imageStore(uOutImage, ivec2(gx, gy), vec4(rgb, 1.0));
+}

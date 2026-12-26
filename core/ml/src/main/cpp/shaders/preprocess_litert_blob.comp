@@ -1,0 +1,37 @@
+#version 450
+#pragma shader_stage(compute)
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform sampler2D uInputRgba;
+layout(std430, binding = 1) writeonly buffer TensorBlob {
+    float data[];
+} uOutBlob;
+
+layout(push_constant) uniform PushConstants {
+    uint dstW;
+    uint dstH;
+    float mean;
+    float invScale;
+    float cropX;
+    float cropY;
+    float cropW;
+    float cropH;
+} pc;
+
+void main() {
+    uint gx = gl_GlobalInvocationID.x;
+    uint gy = gl_GlobalInvocationID.y;
+    if (gx >= pc.dstW || gy >= pc.dstH) {
+        return;
+    }
+
+    vec2 localUv = (vec2(gx, gy) + 0.5) / vec2(float(pc.dstW), float(pc.dstH));
+    vec2 srcUv = vec2(pc.cropX, pc.cropY) + localUv * vec2(pc.cropW, pc.cropH);
+    vec3 rgb = texture(uInputRgba, clamp(srcUv, vec2(0.0), vec2(1.0))).rgb;
+
+    uint baseIdx = (gy * pc.dstW + gx) * 3u;
+    uOutBlob.data[baseIdx + 0u] = (rgb.r * 255.0 - pc.mean) * pc.invScale;
+    uOutBlob.data[baseIdx + 1u] = (rgb.g * 255.0 - pc.mean) * pc.invScale;
+    uOutBlob.data[baseIdx + 2u] = (rgb.b * 255.0 - pc.mean) * pc.invScale;
+}

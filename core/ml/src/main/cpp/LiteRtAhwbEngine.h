@@ -1,0 +1,69 @@
+#pragma once
+
+#include <android/asset_manager.h>
+#include <android/hardware_buffer.h>
+
+#include "litert/c/litert_compiled_model.h"
+#include "litert/c/litert_environment.h"
+#include "litert/c/litert_model.h"
+#include "litert/c/litert_tensor_buffer.h"
+
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace vulkan_vision {
+
+enum class LiteRtDelegateMode : int32_t {
+    CPU = 0,
+    GPU = 1,
+    VULKAN = 2,
+    NPU = 3,
+};
+
+struct OutputTensorData {
+    std::vector<float> values;
+    std::vector<int32_t> shape;
+};
+
+class LiteRtAhwbEngine {
+public:
+    LiteRtAhwbEngine() = default;
+    ~LiteRtAhwbEngine();
+
+    bool loadFromAsset(AAssetManager* mgr, const char* assetName, LiteRtDelegateMode mode);
+    void close();
+
+    // Runs inference directly on a Vulkan-populated AHARDWAREBUFFER_FORMAT_BLOB via LiteRtCreateTensorBufferFromAhwb.
+    // Takes ownership of syncFenceFd if >= 0.
+    bool runWithAhwbBlob(
+        AHardwareBuffer* blobAhwb,
+        int syncFenceFd,
+        std::vector<OutputTensorData>& outTensors);
+
+    uint32_t inputWidth() const { return inputW_; }
+    uint32_t inputHeight() const { return inputH_; }
+    uint32_t inputChannels() const { return inputC_; }
+    bool isLoaded() const { return compiledModel_ != nullptr; }
+
+private:
+    bool createOutputBuffers();
+    bool inspectModelShapes();
+
+    std::mutex mutex_;
+    std::vector<uint8_t> modelBytes_;
+    LiteRtEnvironment env_ = nullptr;
+    LiteRtModel model_ = nullptr;
+    LiteRtCompiledModel compiledModel_ = nullptr;
+    LiteRtRankedTensorType inputType_{};
+    std::vector<LiteRtTensorBuffer> outputBuffers_;
+    std::vector<size_t> outputFloatCounts_;
+    std::vector<std::vector<int32_t>> outputShapes_;
+
+    uint32_t inputW_ = 0;
+    uint32_t inputH_ = 0;
+    uint32_t inputC_ = 3;
+};
+
+}  // namespace vulkan_vision

@@ -1,15 +1,16 @@
 package com.example.detectionexample.glide
 
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Matrix
-import android.graphics.Paint
 import android.graphics.RectF
 import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool
 import com.bumptech.glide.load.resource.bitmap.BitmapTransformation
+import com.example.detectionexample.gpu.AgslFaceCropper
 import java.security.MessageDigest
 
+/**
+ * Glide transformation performing face cropping on GPU via [AgslFaceCropper]
+ * (AGSL RuntimeShader + HardwareRenderer + AHardwareBuffer on API 33+).
+ */
 class GlideCropBitmapTransformation(val rectF: RectF) : BitmapTransformation() {
     override fun updateDiskCacheKey(messageDigest: MessageDigest) {
         messageDigest.update((ID + rectF).toByteArray(CHARSET))
@@ -21,39 +22,27 @@ class GlideCropBitmapTransformation(val rectF: RectF) : BitmapTransformation() {
         outWidth: Int,
         outHeight: Int
     ): Bitmap {
-        val width = rectF.width().toInt()
-        val height = rectF.height().toInt()
-
-        val bitmap = pool[width, height, Bitmap.Config.ARGB_8888]
-        bitmap.density = toTransform.density
-
-        val resultMatrix = Matrix()
-        resultMatrix.postTranslate(-rectF.left, -rectF.top)
-
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { color = Color.WHITE }
-        val canvas = Canvas(bitmap)
-
-        canvas.drawBitmap(toTransform, resultMatrix, paint)
-//        canvas.drawRect(
-//            RectF(0f, 0f, rectF.width(), rectF.height()),
-//            paint
-//        )
-        return bitmap
+        val width = rectF.width().toInt().coerceAtLeast(1)
+        val height = rectF.height().toInt().coerceAtLeast(1)
+        val cropped = AgslFaceCropper.cropToBitmap(
+            srcBitmap = toTransform,
+            cropRect = rectF,
+            outWidth = width,
+            outHeight = height,
+            rotate90 = false
+        )
+        return cropped
     }
 
-    override fun toString(): String {
-        return "GlideCropBitmapTransformation(rectF= ${rectF.toShortString()})"
-    }
-    override fun equals(other: Any?): Boolean {
-        return other is GlideCropBitmapTransformation && other.rectF == rectF
-    }
+    override fun toString(): String = "GlideCropBitmapTransformation(rectF=${rectF.toShortString()})"
 
-    override fun hashCode(): Int {
-        return ID.hashCode() + rectF.hashCode()
-    }
+    override fun equals(other: Any?): Boolean =
+        other is GlideCropBitmapTransformation && other.rectF == rectF
+
+    override fun hashCode(): Int = ID.hashCode() + rectF.hashCode()
 
     companion object {
-        private const val VERSION = 1
-        private const val ID = "com.example.detectionexample.config.$VERSION"
+        private const val VERSION = 2
+        private const val ID = "com.example.detectionexample.glide.agsl.$VERSION"
     }
 }

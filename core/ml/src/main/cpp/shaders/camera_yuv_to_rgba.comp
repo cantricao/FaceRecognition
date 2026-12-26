@@ -1,0 +1,42 @@
+#version 450
+#pragma shader_stage(compute)
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// Bound with immutable VkSamplerYcbcrConversion for zero-copy external AHardwareBuffer YUV/PRIVATE frames.
+layout(binding = 0) uniform sampler2D uExternalSampler;
+layout(binding = 1, rgba8) uniform writeonly image2D uOutRgba;
+
+layout(push_constant) uniform PushConstants {
+    uint outWidth;
+    uint outHeight;
+    uint rotationDegrees;
+    uint mirrorHorizontal;
+} pc;
+
+void main() {
+    uint gx = gl_GlobalInvocationID.x;
+    uint gy = gl_GlobalInvocationID.y;
+    if (gx >= pc.outWidth || gy >= pc.outHeight) {
+        return;
+    }
+
+    vec2 uv = (vec2(gx, gy) + 0.5) / vec2(float(pc.outWidth), float(pc.outHeight));
+
+    if (pc.mirrorHorizontal != 0u) {
+        uv.x = 1.0 - uv.x;
+    }
+
+    // Inverse mapping from upright destination UV to source sensor UV
+    vec2 srcUv = uv;
+    if (pc.rotationDegrees == 90u) {
+        srcUv = vec2(uv.y, 1.0 - uv.x);
+    } else if (pc.rotationDegrees == 180u) {
+        srcUv = vec2(1.0 - uv.x, 1.0 - uv.y);
+    } else if (pc.rotationDegrees == 270u) {
+        srcUv = vec2(1.0 - uv.y, uv.x);
+    }
+
+    vec4 color = texture(uExternalSampler, clamp(srcUv, vec2(0.0), vec2(1.0)));
+    imageStore(uOutRgba, ivec2(gx, gy), vec4(color.rgb, 1.0));
+}
