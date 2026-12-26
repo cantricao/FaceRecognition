@@ -2,7 +2,8 @@ package com.example.detectionexample.data.local
 
 import android.content.Context
 import androidx.arch.core.executor.testing.InstantTaskExecutorRule
-import androidx.room.Room
+import androidx.room3.Room
+import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,8 +33,8 @@ class PersonDaoTest {
     @Before
     fun createDb() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        database = Room.inMemoryDatabaseBuilder(context, FaceRecognitionDatabase::class.java)
-            .allowMainThreadQueries()
+        database = Room.inMemoryDatabaseBuilder<FaceRecognitionDatabase>(context = context)
+            .setDriver(AndroidSQLiteDriver())
             .build()
         personDao = database.personDao()
     }

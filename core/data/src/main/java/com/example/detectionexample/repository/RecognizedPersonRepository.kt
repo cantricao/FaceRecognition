@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.example.detectionexample.core.common.vector.DistanceMetric
 import com.example.detectionexample.core.common.vector.VectorMatch
 import com.example.detectionexample.core.common.vector.VectorSearch
+import com.example.detectionexample.data.appsearch.PersonAppSearchStore
 import com.example.detectionexample.data.local.PersonDao
 import com.example.detectionexample.data.local.PersonEntity
 import com.example.detectionexample.models.Person
@@ -22,7 +23,8 @@ import javax.inject.Singleton
 @Singleton
 class RecognizedPersonRepository @Inject constructor(
     private val dataStore: DataStore<Preferences>,
-    private val personDao: PersonDao
+    private val personDao: PersonDao,
+    private val personAppSearchStore: PersonAppSearchStore
 ) {
 
     private object PreferencesKeys {
@@ -42,6 +44,7 @@ class RecognizedPersonRepository @Inject constructor(
     suspend fun savePerson(person: Person) {
         registeredPerson.add(person)
         personDao.insertPerson(PersonEntity.fromDomain(person))
+        personAppSearchStore.indexPerson(person)
     }
 
     fun clear() {
@@ -71,6 +74,55 @@ class RecognizedPersonRepository @Inject constructor(
             metric = metric,
             vectorSelector = { it.embeddings }
         )
+    }
+
+    /**
+     * Performs cosine similarity search using AndroidX AppSearch 1.1.0 EmbeddingVector index.
+     * Falls back to in-memory cosine matching only if AppSearch local storage is unavailable
+     * (for example, inside host JVM unit tests without native Icing).
+     */
+    suspend fun findNearestCosineViaAppSearch(
+        emb: FloatArray,
+        threshold: Float
+    ): VectorMatch<Person>? {
+        val matches = personAppSearchStore.searchByCosineSimilarity(
+            queryEmbedding = emb,
+            topK = 1,
+            maxCosineDistance = threshold
+        )
+        if (matches != null) {
+            val best = matches.firstOrNull() ?: return null
+            val person = registeredPerson.find { it.id == best.personId }
+                ?: personDao.getPersonById(best.personId)?.toDomain()
+                ?: return null
+            return VectorMatch(
+                item = person,
+                distance = best.cosineDistance,
+                similarity = best.similarity
+            )
+        }
+        return findNearestMatch(emb, threshold, DistanceMetric.COSINE)
+    }
+
+    suspend fun findTopKCosineViaAppSearch(
+        emb: FloatArray,
+        k: Int,
+        threshold: Float = 1.0f
+    ): List<VectorMatch<Person>> {
+        val matches = personAppSearchStore.searchByCosineSimilarity(
+            queryEmbedding = emb,
+            topK = k,
+            maxCosineDistance = threshold
+        )
+        if (matches != null) {
+            return matches.mapNotNull { m ->
+                val person = registeredPerson.find { it.id == m.personId }
+                    ?: personDao.getPersonById(m.personId)?.toDomain()
+                    ?: return@mapNotNull null
+                VectorMatch(person, m.cosineDistance, m.similarity)
+            }
+        }
+        return findTopK(emb, k, threshold, DistanceMetric.COSINE)
     }
 
     fun findTopK(
@@ -114,6 +166,7 @@ class RecognizedPersonRepository @Inject constructor(
     suspend fun clearRegisteredPerson() {
         registeredPerson.clear()
         personDao.clearAll()
+        personAppSearchStore.clearAll()
         dataStore.edit { it.clear() }
     }
 
@@ -128,6 +181,7 @@ class RecognizedPersonRepository @Inject constructor(
     suspend fun deletePerson(person: Person) {
         registeredPerson.remove(person)
         personDao.deleteById(person.id)
+        personAppSearchStore.removePerson(person.id)
     }
 
     suspend fun saveAllToDatastore() {
@@ -136,6 +190,7 @@ class RecognizedPersonRepository @Inject constructor(
             registered[PreferencesKeys.REGISTER] = jsonString
         }
         personDao.insertPersons(registeredPerson.map { PersonEntity.fromDomain(it) })
+        personAppSearchStore.indexPersons(registeredPerson)
     }
 
     suspend fun loadAllFromDatastore() {
@@ -145,12 +200,15 @@ class RecognizedPersonRepository @Inject constructor(
         }.collect {
             registeredPerson.clear()
             registeredPerson.addAll(it)
+            personAppSearchStore.indexPersons(it)
         }
     }
 
     suspend fun loadAllFromRoom() {
         val entities = personDao.getAllPersonsSnapshot()
+        val domainPersons = entities.map { it.toDomain() }
         registeredPerson.clear()
-        registeredPerson.addAll(entities.map { it.toDomain() })
+        registeredPerson.addAll(domainPersons)
+        personAppSearchStore.indexPersons(domainPersons)
     }
 }

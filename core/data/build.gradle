@@ -21,9 +21,13 @@ dependencies {
 
     implementation libs.androidx.core.ktx
     implementation libs.androidx.datastore.preferences
-    implementation libs.androidx.room.runtime
-    implementation libs.androidx.room.ktx
-    ksp libs.androidx.room.compiler
+    implementation libs.androidx.room3.runtime
+    implementation libs.androidx.sqlite.bundled
+    ksp libs.androidx.room3.compiler
+    implementation libs.androidx.appsearch
+    implementation libs.androidx.appsearch.local.storage
+    ksp libs.androidx.appsearch.compiler
+    implementation libs.kotlinx.coroutines.guava
     implementation libs.kotlinx.serialization.json
     implementation libs.hilt.android
     ksp libs.hilt.compiler

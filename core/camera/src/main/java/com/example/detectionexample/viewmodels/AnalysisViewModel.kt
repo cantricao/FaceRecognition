@@ -2,7 +2,9 @@ package com.example.detectionexample.viewmodels
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorSpace
 import android.graphics.Matrix
+import android.os.Build
 import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.compose.runtime.getValue
@@ -12,28 +14,35 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.detectionexample.config.ModelConfig
 import com.example.detectionexample.config.OverlayViewConfig
-import com.example.detectionexample.config.Util
 import com.example.detectionexample.core.common.util.traceSection
 import com.example.detectionexample.detector.TfliteDetectorHelper
+import com.example.detectionexample.gpu.AgslFaceCropper
 import com.example.detectionexample.models.Recognition
 import com.example.detectionexample.models.TrackedRecognition
 import com.example.detectionexample.repository.ExtractorRepository
 import com.example.detectionexample.repository.RecognizedPersonRepository
 import com.example.detectionexample.repository.TfliteRepository
 import com.example.detectionexample.repository.TrackedObjectRepository
-import com.example.detectionexample.views.BitmapOverlayVideoProcessor
+import com.example.detectionexample.telemetry.PipelineBenchmarkAdvisor
+import com.example.detectionexample.telemetry.PipelineTelemetrySnapshot
+import com.example.detectionexample.telemetry.ThermalMonitor
+import com.example.detectionexample.vulkan.NativeVisionBridge
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
-import kotlin.streams.toList
 
 @HiltViewModel
 class AnalysisViewModel @Inject constructor(
@@ -41,11 +50,15 @@ class AnalysisViewModel @Inject constructor(
     private val recognizedPersonRepository: RecognizedPersonRepository,
     private val extractorRepository: ExtractorRepository,
     private val tfliteRepository: TfliteRepository
-    ) : ViewModel() {
+) : ViewModel() {
 
     private val _trackedObjects: MutableStateFlow<List<TrackedRecognition>> =
         MutableStateFlow(emptyList())
     val trackedObserver: StateFlow<List<TrackedRecognition>> = _trackedObjects
+
+    private val _telemetryState = MutableStateFlow(PipelineTelemetrySnapshot())
+    val telemetryState: StateFlow<PipelineTelemetrySnapshot> = _telemetryState.asStateFlow()
+    private val profiledFrameCount = AtomicLong(0L)
 
     private var modelFilename = ModelConfig.DETECTOR_DEFAULT_MODEL
 
@@ -54,13 +67,18 @@ class AnalysisViewModel @Inject constructor(
     lateinit var processingBitmap: Bitmap
         private set
 
-    // Reusable double-buffers for CameraX analysis to eliminate per-frame allocations & GC pauses
+    // Software double-buffers retained only as fallback when Vulkan AHardwareBuffer is unavailable
     private var frontBitmap: Bitmap? = null
     private var backBitmap: Bitmap? = null
     private var bufferCanvas: Canvas? = null
     private val isAnalyzing = AtomicBoolean(false)
-
     private var processingMatrix = Matrix()
+
+    @Volatile
+    private var lastFrameWidth: Float = 1f
+
+    @Volatile
+    private var lastFrameHeight: Float = 1f
 
     var threshold by mutableStateOf(1F)
 
@@ -74,26 +92,28 @@ class AnalysisViewModel @Inject constructor(
         result: Flow<List<Recognition>>
     ) {
         viewModelScope.launch(Dispatchers.Default) {
-            if (isRecognizedFace) {
+            if (isRecognizedFace && ::processingBitmap.isInitialized && !processingBitmap.isRecycled) {
                 val resultWithRegister = traceSection("FaceRecognition:Pipeline") {
                     result.map { recognitions ->
-                        recognitions.parallelStream().map { recognize ->
-                            val faces = traceSection("FaceRecognition:CropBitmap") {
-                                Util.getCropBitmapByCPU(recognize.location, processingBitmap)
-                            }
-                            val emb = traceSection("FaceRecognition:FeatureExtraction") {
-                                extractorRepository.extractImage(faces)
-                            }
-                            val neighbor = traceSection("FaceRecognition:VectorSearch") {
-                                recognizedPersonRepository.findNearest(emb, threshold)
-                            }
-                            // Recycle cropped face bitmap immediately to reduce GC churn
-                            faces.recycle()
-                            recognize.apply {
-                                neighbor?.first?.let { title = it }
-                                neighbor?.second?.let { confidence = it }
-                            }
-                        }.toList()
+                        coroutineScope {
+                            recognitions.map { recognize ->
+                                async {
+                                    val emb = traceSection("FaceRecognition:AgslCropAndExtract") {
+                                        extractEmbeddingViaAgsl(recognize)
+                                    }
+                                    val match = traceSection("FaceRecognition:AppSearchCosine") {
+                                        recognizedPersonRepository.findNearestCosineViaAppSearch(
+                                            emb = emb,
+                                            threshold = threshold.coerceIn(0f, 2f)
+                                        )
+                                    }
+                                    recognize.apply {
+                                        match?.item?.name?.let { title = it }
+                                        match?.distance?.let { confidence = it }
+                                    }
+                                }
+                            }.awaitAll()
+                        }
                     }
                 }
                 trackedObjectRepository.trackResults(resultWithRegister)
@@ -101,6 +121,8 @@ class AnalysisViewModel @Inject constructor(
                 trackedObjectRepository.trackResults(result)
             }
             val trackedResult = trackedObjectRepository.trackedObjects.stateIn(viewModelScope).value
+            // Push recognized names/colors/landmarks directly to Vulkan CameraEffect SSBO
+            NativeVisionBridge.updateOverlayBoxes(trackedResult, lastFrameWidth, lastFrameHeight)
             withContext(Dispatchers.Main.immediate) {
                 _trackedObjects.value = trackedResult
                 detectedTime = System.currentTimeMillis() - statedTime
@@ -109,6 +131,64 @@ class AnalysisViewModel @Inject constructor(
             Log.d(
                 TAG,
                 "Processing ${_trackedObjects.value.size} results from ${timestamp.toString(3)} in $detectedTime ms"
+            )
+        }
+    }
+
+    private fun extractEmbeddingViaAgsl(recognize: Recognition): FloatArray {
+        val cropStartNs = System.nanoTime()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val cropHb = AgslFaceCropper.cropToHardwareBuffer(
+                srcBitmap = processingBitmap,
+                cropRect = recognize.location,
+                outWidth = 112,
+                outHeight = 112,
+                rotate90 = false
+            )
+            if (cropHb != null) {
+                NativeVisionBridge.recordStageTiming(
+                    NativeVisionBridge.STAGE_AGSL_CROP,
+                    (System.nanoTime() - cropStartNs) * 1e-6f
+                )
+                try {
+                    val zeroCopyEmb = extractorRepository.extractFromHardwareBuffer(cropHb)
+                    if (zeroCopyEmb != null) {
+                        return zeroCopyEmb
+                    }
+                } finally {
+                    cropHb.close()
+                }
+            }
+        }
+        val faceBitmap = AgslFaceCropper.cropToBitmap(
+            srcBitmap = processingBitmap,
+            cropRect = recognize.location,
+            outWidth = 112,
+            outHeight = 112,
+            rotate90 = false
+        )
+        NativeVisionBridge.recordStageTiming(
+            NativeVisionBridge.STAGE_AGSL_CROP,
+            (System.nanoTime() - cropStartNs) * 1e-6f
+        )
+        return try {
+            extractorRepository.extractImage(faceBitmap)
+        } finally {
+            if (!faceBitmap.isRecycled && faceBitmap.config != Bitmap.Config.HARDWARE) {
+                faceBitmap.recycle()
+            }
+        }
+    }
+
+    private fun maybeRefreshTelemetry() {
+        val frame = profiledFrameCount.incrementAndGet()
+        if (frame == 1L || frame % TELEMETRY_SAMPLE_INTERVAL_FRAMES == 0L) {
+            val thermal = ThermalMonitor.sample(extractorRepository.context)
+            _telemetryState.value = PipelineBenchmarkAdvisor.buildSnapshot(
+                vulkanInfo = NativeVisionBridge.getVulkanInfo(),
+                rawFlat = NativeVisionBridge.getPipelineStats(),
+                thermal = thermal,
+                hasNpuAccelerator = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             )
         }
     }
@@ -127,33 +207,10 @@ class AnalysisViewModel @Inject constructor(
         }
     }
 
-    var bitmapAnalyzer = object : BitmapOverlayVideoProcessor.BitmapAnalyzer {
-        override fun analyze(image: Bitmap, timestamp: Long) {
-            if (!isProcessingFrame) {
-                return
-            }
-            if (needUpdateTrackerImageSourceInfo) {
-                processingMatrix.reset()
-                processingMatrix.postScale(1f, -1f)
-
-                needUpdateTrackerImageSourceInfo = false
-            }
-            OverlayViewConfig.setFrameConfiguration(
-                image.width,
-                image.height,
-                0
-            )
-            if (::processingBitmap.isInitialized) {
-                processingBitmap.recycle()
-            }
-            processingBitmap = Bitmap.createBitmap(image, 0, 0, image.width, image.height, processingMatrix, true)
-            detectInImage(processingBitmap)
-            image.recycle()
-        }
-    }
-
     override fun onCleared() {
-        if (::processingBitmap.isInitialized && !processingBitmap.isRecycled) {
+        if (::processingBitmap.isInitialized && !processingBitmap.isRecycled &&
+            processingBitmap.config != Bitmap.Config.HARDWARE
+        ) {
             processingBitmap.recycle()
         }
         frontBitmap?.recycle()
@@ -162,10 +219,10 @@ class AnalysisViewModel @Inject constructor(
     }
 
     private val objectDetectorListener = object : TfliteDetectorHelper.DetectorListener {
-
         override fun onError(error: String) {
             viewModelScope.launch {
                 _trackedObjects.value = listOf()
+                NativeVisionBridge.updateOverlayBoxes(emptyList(), lastFrameWidth, lastFrameHeight)
             }
         }
 
@@ -175,6 +232,10 @@ class AnalysisViewModel @Inject constructor(
             imageHeight: Int,
             imageWidth: Int
         ) {
+            if (imageWidth > 0 && imageHeight > 0) {
+                lastFrameWidth = imageWidth.toFloat()
+                lastFrameHeight = imageHeight.toFloat()
+            }
             observeTrackedObject(
                 System.currentTimeMillis(),
                 false,
@@ -195,13 +256,12 @@ class AnalysisViewModel @Inject constructor(
             return@Analyzer
         }
 
-        // Drop frame immediately if inference is already in progress to preserve STRATEGY_KEEP_ONLY_LATEST
-        // and eliminate CameraServer buffer queue starvation
         if (!isAnalyzing.compareAndSet(false, true)) {
             imageProxy.close()
             return@Analyzer
         }
 
+        val frameStartNs = System.nanoTime()
         val rotationDegrees = imageProxy.imageInfo.rotationDegrees
         val isRotated = rotationDegrees == 90 || rotationDegrees == 270
         val targetWidth = if (isRotated) imageProxy.height else imageProxy.width
@@ -215,8 +275,54 @@ class AnalysisViewModel @Inject constructor(
             )
             needUpdateTrackerImageSourceInfo = false
         }
+        lastFrameWidth = targetWidth.toFloat()
+        lastFrameHeight = targetHeight.toFloat()
 
-        // Allocate reusable double buffers only once when dimensions change
+        // Preferred path: Zero-copy AHardwareBuffer -> Vulkan 1.3 compute -> LiteRT 2.5 / OpenCV 5.1 / NCNN C++
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && NativeVisionBridge.isVulkanReady()) {
+            val acqStartNs = System.nanoTime()
+            val hwBuffer = try {
+                imageProxy.image?.hardwareBuffer
+            } catch (_: Throwable) {
+                null
+            }
+            NativeVisionBridge.recordStageTiming(
+                NativeVisionBridge.STAGE_ACQUIRE_AHWB,
+                (System.nanoTime() - acqStartNs) * 1e-6f
+            )
+            if (hwBuffer != null) {
+                val detectionResult = try {
+                    traceSection("CameraX:VulkanZeroCopyAhwb") {
+                        tfliteRepository.detectInHardwareBuffer(
+                            hardwareBuffer = hwBuffer,
+                            rotationDegrees = rotationDegrees,
+                            mirrorHorizontal = false
+                        )
+                    }
+                } finally {
+                    hwBuffer.close()
+                    imageProxy.close()
+                }
+                if (detectionResult != null) {
+                    val uprightHb = detectionResult.first
+                    if (uprightHb != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val colorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
+                        Bitmap.wrapHardwareBuffer(uprightHb, colorSpace)?.let { wrapped ->
+                            processingBitmap = wrapped
+                        }
+                    }
+                    NativeVisionBridge.recordStageTiming(
+                        NativeVisionBridge.STAGE_TOTAL_END_TO_END,
+                        (System.nanoTime() - frameStartNs) * 1e-6f
+                    )
+                    maybeRefreshTelemetry()
+                    isAnalyzing.set(false)
+                    return@Analyzer
+                }
+            }
+        }
+
+        // Software fallback path for emulators / API < 28 / non-Vulkan backends
         if (backBitmap == null || backBitmap?.width != targetWidth || backBitmap?.height != targetHeight) {
             frontBitmap?.recycle()
             backBitmap?.recycle()
@@ -225,7 +331,6 @@ class AnalysisViewModel @Inject constructor(
             bufferCanvas = Canvas(backBitmap!!)
         }
 
-        // Copy and rotate frame in-place into back buffer
         traceSection("CameraX:BitmapConversion") {
             val srcBitmap = imageProxy.toBitmap()
             processingMatrix.reset()
@@ -238,25 +343,21 @@ class AnalysisViewModel @Inject constructor(
                 }
             }
             bufferCanvas?.drawBitmap(srcBitmap, processingMatrix, null)
-            // Immediately recycle the raw srcBitmap from toBitmap() to eliminate GC churn
             srcBitmap.recycle()
         }
 
-        // IMMEDIATELY close imageProxy to release CameraX ImageReader buffer back to CameraServer (<2ms)
         imageProxy.close()
 
-        // Swap buffers: backBitmap becomes the new active processingBitmap
         val currentBack = backBitmap!!
         backBitmap = frontBitmap
         frontBitmap = currentBack
         bufferCanvas?.setBitmap(backBitmap)
         processingBitmap = currentBack
 
-        // Execute detection asynchronously on Dispatchers.Default
         viewModelScope.launch(Dispatchers.Default) {
             try {
                 traceSection("CameraX:DetectInImage") {
-                    detectInImage(currentBack)
+                    tfliteRepository.detectInImage(currentBack)
                 }
             } finally {
                 isAnalyzing.set(false)
@@ -264,11 +365,8 @@ class AnalysisViewModel @Inject constructor(
         }
     }
 
-    private fun detectInImage(bitmap: Bitmap) {
-        tfliteRepository.detectInImage(bitmap)
-    }
-
     companion object {
         private const val TAG = "View Model"
+        private const val TELEMETRY_SAMPLE_INTERVAL_FRAMES = 30L
     }
 }

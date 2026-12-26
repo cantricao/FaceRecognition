@@ -5,15 +5,14 @@ import android.graphics.RectF
 import com.example.detectionexample.models.Recognition
 import com.example.detectionexample.models.TrackedRecognition
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class TrackedObjectRepository @Inject constructor() {
-    private var _trackedObjects: Flow<List<TrackedRecognition>> =
-        flow { emptyList<TrackedRecognition>() }
+    private var _trackedObjects: Flow<List<TrackedRecognition>> = emptyFlow()
     val trackedObjects
         get() = _trackedObjects
 

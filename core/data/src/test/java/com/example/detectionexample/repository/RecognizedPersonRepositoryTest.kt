@@ -20,6 +20,7 @@ class RecognizedPersonRepositoryTest {
 
     private lateinit var dataStore: DataStore<Preferences>
     private lateinit var personDao: com.example.detectionexample.data.local.PersonDao
+    private lateinit var personAppSearchStore: com.example.detectionexample.data.appsearch.PersonAppSearchStore
     private lateinit var repository: RecognizedPersonRepository
     private val dummyBitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
 
@@ -27,7 +28,8 @@ class RecognizedPersonRepositoryTest {
     fun setUp() {
         dataStore = mockk(relaxed = true)
         personDao = mockk(relaxed = true)
-        repository = RecognizedPersonRepository(dataStore, personDao)
+        personAppSearchStore = mockk(relaxed = true)
+        repository = RecognizedPersonRepository(dataStore, personDao, personAppSearchStore)
     }
 
     @Test
@@ -205,5 +207,29 @@ class RecognizedPersonRepositoryTest {
         repository.clearRegisteredPerson()
         assertTrue(repository.isEmpty())
         io.mockk.coVerify { personDao.clearAll() }
+        io.mockk.coVerify { personAppSearchStore.clearAll() }
+    }
+
+    @Test
+    fun findNearestCosineViaAppSearch_returnsAppSearchMatch() = kotlinx.coroutines.test.runTest {
+        val alice = Person(id = "1", name = "Alice", score = 95, embeddings = floatArrayOf(1f, 0f), face = dummyBitmap)
+        repository.registerPerson(alice)
+        io.mockk.coEvery {
+            personAppSearchStore.searchByCosineSimilarity(any(), eq(1), eq(0.4f))
+        } returns listOf(
+            com.example.detectionexample.data.appsearch.AppSearchCosineMatch(
+                personId = "1",
+                name = "Alice",
+                similarity = 0.96f,
+                cosineDistance = 0.04f
+            )
+        )
+
+        val match = repository.findNearestCosineViaAppSearch(floatArrayOf(0.98f, 0.02f), threshold = 0.4f)
+
+        assertNotNull(match)
+        assertEquals("Alice", match?.item?.name)
+        assertEquals(0.96f, match?.similarity ?: 0f, 1e-4f)
+        assertEquals(0.04f, match?.distance ?: 1f, 1e-4f)
     }
 }

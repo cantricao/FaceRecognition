@@ -39,7 +39,10 @@ class DatastoreViewModelTest {
     fun setUp() {
         dataStore = mockk(relaxed = true)
         val personDao = mockk<com.example.detectionexample.data.local.PersonDao>(relaxed = true)
-        recognizedPersonRepository = RecognizedPersonRepository(dataStore, personDao)
+        val personAppSearchStore = mockk<com.example.detectionexample.data.appsearch.PersonAppSearchStore>(
+            relaxed = true
+        )
+        recognizedPersonRepository = RecognizedPersonRepository(dataStore, personDao, personAppSearchStore)
         extractorRepository = mockk {
             every { extractImage(any()) } returns floatArrayOf(0.25f, 0.5f, 0.75f)
         }
