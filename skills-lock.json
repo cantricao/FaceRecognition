@@ -1,17 +1,24 @@
 {
-  "version": 1,
   "skills": {
     "app-store-screenshots": {
-      "source": "ceorkm/aso-shots",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/app-store-screenshots/SKILL.md",
-      "computedHash": "391a6207b726162adfb3d6907ebdbe2dc0491898856cb82d2150636df85eeb12"
+      "source": "ceorkm/aso-shots",
+      "sourceType": "github"
     },
     "claude-android-ninja": {
-      "source": "drjacky/claude-android-ninja",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "SKILL.md",
-      "computedHash": "c24a61d08bc1ffb21bd9a87ad741a47c6a738431c1256987a1816b4d27a5097c"
+      "source": "drjacky/claude-android-ninja",
+      "sourceType": "github"
+    },
+    "vulkan-compute": {
+      "commit": "feb68abe397acc14f32b34984975c48fedba2b33",
+      "computedHash": "5a113d5e2ca303713395caab2dc261cac347b4e04162e4d1edbccc2e855c6d68",
+      "skillPath": "library/specializations/gpu-programming/skills/vulkan-compute/SKILL.md",
+      "source": "a5c-ai/babysitter",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
