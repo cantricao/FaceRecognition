@@ -227,8 +227,11 @@ private fun LargeWidgetLayout(
             RemoteButton(onClick = valueChange(enrolledCount, enrolledCount + 1)) {
                 RemoteText(text = "+ Add Face".rs)
             }
+            RemoteButton(onClick = onRefresh) {
+                RemoteText(text = "Refresh".rs)
+            }
             RemoteButton(onClick = onLaunchApp) {
-                RemoteText(text = "Open App".rs)
+                RemoteText(text = "Open".rs)
             }
         }
     }
@@ -242,7 +245,9 @@ class FaceRecognitionWidgetReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             try {
-                FaceRecognitionWearWidget().triggerUpdateAll(context)
+                kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                    FaceRecognitionWearWidget().triggerUpdateAll(context)
+                }
             } finally {
                 pendingResult.finish()
             }

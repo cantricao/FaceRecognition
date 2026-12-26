@@ -37,6 +37,7 @@ import androidx.wear.compose.material3.lazy.transformedHeight
 fun WearHomeScreen(
     onNavigateToIdentities: () -> Unit,
     modifier: Modifier = Modifier,
+    onNavigateToGeminiAi: () -> Unit = {},
 ) {
     val columnState = rememberTransformingLazyColumnState()
     val transformationSpec = rememberTransformationSpec()
@@ -134,6 +135,24 @@ fun WearHomeScreen(
                     label = {
                         Text(
                             text = "Enrolled Persons",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .transformedHeight(this, transformationSpec)
+                        .minimumVerticalContentPadding(ButtonDefaults.minimumVerticalListContentPadding),
+                    transformation = SurfaceTransformation(transformationSpec),
+                )
+            }
+
+            item {
+                Button(
+                    onClick = onNavigateToGeminiAi,
+                    label = {
+                        Text(
+                            text = "Gemini AI",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

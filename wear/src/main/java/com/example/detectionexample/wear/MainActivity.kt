@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
@@ -14,6 +16,7 @@ import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.navigation3.rememberSwipeDismissableSceneStrategy
 import com.example.detectionexample.wear.navigation.WearNavKey
 import com.example.detectionexample.wear.screens.WearDetailScreen
+import com.example.detectionexample.wear.screens.WearGeminiAiScreen
 import com.example.detectionexample.wear.screens.WearHomeScreen
 import com.example.detectionexample.wear.screens.WearIdentitiesScreen
 import com.example.detectionexample.wear.theme.WearTheme
@@ -42,24 +45,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun WearFaceRecognitionApp() {
     val backStack = rememberNavBackStack(WearNavKey.Home)
-
-    AppScaffold {
-        NavDisplay(
-            backStack = backStack,
-            onBack = {
-                if (backStack.size > 1) {
-                    backStack.removeLastOrNull()
-                }
-            },
-            sceneStrategies = listOf(rememberSwipeDismissableSceneStrategy()),
-            entryProvider = entryProvider {
-                entry<WearNavKey.Home> {
-                    WearHomeScreen(
-                        onNavigateToIdentities = {
-                            backStack.add(WearNavKey.Identities)
-                        }
-                    )
-                }
+    val swipeStrategy = rememberSwipeDismissableSceneStrategy<NavKey>()
+    val wearEntryProvider = remember(backStack) {
+        entryProvider<NavKey> {
+            entry<WearNavKey.Home> {
+                WearHomeScreen(
+                    onNavigateToIdentities = {
+                        backStack.add(WearNavKey.Identities)
+                    },
+                    onNavigateToGeminiAi = {
+                        backStack.add(WearNavKey.GeminiAi)
+                    },
+                )
+            }
 
                 entry<WearNavKey.Identities> {
                     WearIdentitiesScreen(
@@ -75,17 +73,37 @@ fun WearFaceRecognitionApp() {
                     )
                 }
 
-                entry<WearNavKey.Detail> { key ->
-                    WearDetailScreen(
-                        id = key.id,
-                        name = key.name,
-                        confidence = key.confidence,
-                        onBack = {
-                            backStack.removeLastOrNull()
-                        }
-                    )
-                }
+            entry<WearNavKey.Detail> { key ->
+                WearDetailScreen(
+                    id = key.id,
+                    name = key.name,
+                    confidence = key.confidence,
+                    onBack = {
+                        backStack.removeLastOrNull()
+                    }
+                )
             }
+
+            entry<WearNavKey.GeminiAi> {
+                WearGeminiAiScreen(
+                    onBack = {
+                        backStack.removeLastOrNull()
+                    }
+                )
+            }
+        }
+    }
+
+    AppScaffold {
+        NavDisplay(
+            backStack = backStack,
+            onBack = {
+                if (backStack.size > 1) {
+                    backStack.removeLastOrNull()
+                }
+            },
+            sceneStrategies = listOf(swipeStrategy),
+            entryProvider = wearEntryProvider
         )
     }
 }

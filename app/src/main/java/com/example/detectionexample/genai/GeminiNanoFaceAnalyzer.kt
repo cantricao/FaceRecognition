@@ -2,7 +2,9 @@ package com.example.detectionexample.genai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.detectionexample.firebaseai.FirebaseAiLogicManager
 import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.ExperimentalGenAiApi
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.GenAiException
 import com.google.mlkit.genai.prompt.GenerateContentRequest
@@ -30,7 +32,9 @@ sealed interface GeminiNanoStatus {
 }
 
 @Singleton
-class GeminiNanoFaceAnalyzer @Inject constructor() : Closeable {
+class GeminiNanoFaceAnalyzer @Inject constructor(
+    private val firebaseAiLogicManager: FirebaseAiLogicManager,
+) : Closeable {
 
     companion object {
         private const val TAG = "GeminiNanoFaceAnalyzer"
@@ -49,13 +53,11 @@ When analyzing images or evaluating face profiles, you must rigorously adhere to
 """
     }
 
+    @Volatile
     private var _generativeModel: GenerativeModel? = null
     val generativeModel: GenerativeModel
-        get() {
-            if (_generativeModel == null) {
-                _generativeModel = Generation.getClient()
-            }
-            return _generativeModel!!
+        get() = _generativeModel ?: synchronized(this) {
+            _generativeModel ?: Generation.getClient().also { _generativeModel = it }
         }
 
     private val _status = MutableStateFlow<GeminiNanoStatus>(GeminiNanoStatus.Checking)
@@ -74,6 +76,8 @@ When analyzing images or evaluating face profiles, you must rigorously adhere to
             }
             _status.value = newStatus
             newStatus
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             val errStatus = GeminiNanoStatus.Error(e.message ?: "Failed to check Gemini Nano status")
             _status.value = errStatus
@@ -103,16 +107,25 @@ When analyzing images or evaluating face profiles, you must rigorously adhere to
                     }
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             _status.value = GeminiNanoStatus.Error(e.message ?: "Download exception")
         }
     }
 
+    @OptIn(ExperimentalGenAiApi::class)
     suspend fun analyzeFace(face: Bitmap): FaceAttributeAnalysis? {
+        if (_status.value == GeminiNanoStatus.Unavailable) {
+            fallbackToFirebaseAi(face)?.let { return it }
+        }
         val promptText = "Analyze the facial expression, age group, accessories, and image clarity of this detected face."
 
         return try {
-            val isStructuredAvailable = generativeModel.isStructuredOutputFeatureAvailable()
+            val isStructuredAvailable = runCatching {
+                generativeModel.getAvailableFeatures()
+                    .any { it.toString().contains("STRUCTURED", ignoreCase = true) }
+            }.getOrDefault(false)
             if (isStructuredAvailable) {
                 val baseRequest = GenerateContentRequest.Builder(
                     ImagePart(face),
@@ -123,7 +136,7 @@ When analyzing images or evaluating face profiles, you must rigorously adhere to
                     FaceAttributeAnalysis::class
                 )
                 val response = generativeModel.generateContent(typedRequest)
-                response.candidates.firstOrNull()?.response
+                response.candidates.firstOrNull()?.response ?: fallbackToFirebaseAi(face)
             } else {
                 // Fallback to unstructured prompt
                 val baseRequest = GenerateContentRequest.Builder(
@@ -134,15 +147,23 @@ When analyzing images or evaluating face profiles, you must rigorously adhere to
                 val textOutput = response.candidates.firstOrNull()?.text ?: ""
                 FaceAttributeAnalysis(summary = textOutput)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: GenAiException) {
             Log.e(TAG, "Gemini Nano analysis error: ${e.message} (code: ${e.errorCode})")
-            FaceAttributeAnalysis(summary = "Analysis error: ${e.message}")
+            fallbackToFirebaseAi(face) ?: FaceAttributeAnalysis(summary = "Analysis error: ${e.message}")
         } catch (e: Exception) {
             Log.e(TAG, "Error generating face analysis: ${e.message}")
-            FaceAttributeAnalysis(summary = "Error: ${e.message}")
+            fallbackToFirebaseAi(face) ?: FaceAttributeAnalysis(summary = "Error: ${e.message}")
         }
     }
 
+    private suspend fun fallbackToFirebaseAi(face: Bitmap): FaceAttributeAnalysis? {
+        if (!firebaseAiLogicManager.isConfigured()) return null
+        return firebaseAiLogicManager.analyzeFaceStructured(face).getOrNull()
+    }
+
+    @OptIn(ExperimentalGenAiApi::class)
     suspend fun analyzeTextWithPrefixCaching(dynamicQuery: String): String {
         return try {
             val response = generativeModel.generateContent(
@@ -153,13 +174,17 @@ When analyzing images or evaluating face profiles, you must rigorously adhere to
                 }
             )
             response.candidates.firstOrNull()?.text ?: "No response generated."
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             "Analysis error: ${e.message}"
         }
     }
 
     override fun close() {
-        _generativeModel?.close()
-        _generativeModel = null
+        synchronized(this) {
+            _generativeModel?.close()
+            _generativeModel = null
+        }
     }
 }

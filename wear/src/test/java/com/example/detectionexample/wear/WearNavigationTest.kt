@@ -51,6 +51,15 @@ class WearNavigationTest {
     }
 
     @Test
+    fun geminiAiKey_serializesAndDeserializesCorrectly() {
+        val original: WearNavKey = WearNavKey.GeminiAi
+        val serialized = json.encodeToString<WearNavKey>(original)
+        val deserialized = json.decodeFromString<WearNavKey>(serialized)
+
+        assertEquals(WearNavKey.GeminiAi, deserialized)
+    }
+
+    @Test
     fun identityItem_propertiesPreserved() {
         val item = WearIdentityItem(id = "101", name = "Test Person", confidence = 93.5f)
         assertEquals("101", item.id)

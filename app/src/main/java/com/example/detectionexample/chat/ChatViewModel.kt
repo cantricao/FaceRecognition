@@ -97,12 +97,25 @@ class ChatViewModel @Inject constructor(
                 release()
 
                 try {
-                    val config = EngineConfig(
-                        modelPath = modelPath,
-                        backend = backend,
-                        cacheDir = getApplication<Application>().cacheDir.path
-                    )
-                    val newEngine = Engine(config).also { it.initialize() }
+                    val newEngine = try {
+                        val config = EngineConfig(
+                            modelPath = modelPath,
+                            backend = backend,
+                            cacheDir = getApplication<Application>().cacheDir.path
+                        )
+                        Engine(config).also { it.initialize() }
+                    } catch (gpuError: Exception) {
+                        if (backend is Backend.GPU) {
+                            val cpuConfig = EngineConfig(
+                                modelPath = modelPath,
+                                backend = Backend.CPU(),
+                                cacheDir = getApplication<Application>().cacheDir.path
+                            )
+                            Engine(cpuConfig).also { it.initialize() }
+                        } else {
+                            throw gpuError
+                        }
+                    }
                     engine = newEngine
 
                     val samplerConfig = SamplerConfig(
@@ -127,6 +140,9 @@ class ChatViewModel @Inject constructor(
                             error = null
                         )
                     }
+                } catch (e: CancellationException) {
+                    release()
+                    throw e
                 } catch (e: Exception) {
                     release()
                     _state.update {
@@ -156,16 +172,16 @@ class ChatViewModel @Inject constructor(
             }
 
             try {
-                val replies = checkNotNull(conversation).sendMessageAsync(trimmed)
-                var accumulated = ""
+                val replies = checkNotNull(conversation).sendMessageStream(trimmed)
+                val accumulated = StringBuilder()
                 replies.collect { message ->
-                    accumulated += message.toString()
-                    _state.update { it.copy(currentReply = accumulated) }
+                    accumulated.append(message.toString())
+                    _state.update { it.copy(currentReply = accumulated.toString()) }
                 }
                 _state.update {
                     it.copy(
                         currentReply = "",
-                        messages = it.messages + ChatMessage(sender = "model", text = accumulated)
+                        messages = it.messages + ChatMessage(sender = "model", text = accumulated.toString())
                     )
                 }
             } catch (e: CancellationException) {
@@ -180,14 +196,18 @@ class ChatViewModel @Inject constructor(
 
     private suspend fun release() {
         _state.update { it.copy(ready = false) }
-        while (_state.value.busy) {
+        var attempts = 0
+        while (_state.value.busy && attempts < 20) {
             conversation?.cancelProcess()
             delay(100)
+            attempts++
         }
-        conversation?.close()
+        val convToClose = conversation
         conversation = null
-        engine?.close()
+        convToClose?.close()
+        val engineToClose = engine
         engine = null
+        engineToClose?.close()
         _state.update {
             it.copy(
                 ready = false,

@@ -63,7 +63,7 @@ class GeminiNanoFaceAnalyzerTest {
 
     @Test
     fun analyzer_close_canBeInvokedSafely() {
-        val analyzer = GeminiNanoFaceAnalyzer()
+        val analyzer = GeminiNanoFaceAnalyzer(io.mockk.mockk(relaxed = true))
         analyzer.close() // Should not throw
         assertNotNull(analyzer)
     }

@@ -13,4 +13,7 @@ sealed interface WearNavKey : NavKey {
 
     @Serializable
     data class Detail(val id: String, val name: String, val confidence: Float) : WearNavKey
+
+    @Serializable
+    data object GeminiAi : WearNavKey
 }

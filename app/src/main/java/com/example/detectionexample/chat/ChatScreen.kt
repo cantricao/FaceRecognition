@@ -1,6 +1,7 @@
 package com.example.detectionexample.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -50,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.detectionexample.agent.AgentChatDialog
 import com.example.detectionexample.credentials.digital.VerifiedEmailDialog
+import com.example.detectionexample.firebaseai.FirebaseAiDialog
 import com.example.detectionexample.genai.GeminiNanoFaceDialog
 import com.google.ai.edge.litertlm.Backend
 import kotlinx.coroutines.launch
@@ -62,6 +65,7 @@ fun ChatScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var input by remember { mutableStateOf("") }
     var showGeminiNanoDialog by remember { mutableStateOf(false) }
+    var showFirebaseAiDialog by remember { mutableStateOf(false) }
     var showAgentDialog by remember { mutableStateOf(false) }
     var showVerifiedEmailDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
@@ -85,6 +89,12 @@ fun ChatScreen(
         GeminiNanoFaceDialog(
             faceBitmap = null,
             onDismissRequest = { showGeminiNanoDialog = false }
+        )
+    }
+
+    if (showFirebaseAiDialog) {
+        FirebaseAiDialog(
+            onDismissRequest = { showFirebaseAiDialog = false }
         )
     }
 
@@ -137,13 +147,19 @@ fun ChatScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Qwen3-0.6B (GPU Accelerated)",
+                        text = "Gemma 4 / Qwen 4 / Qwen3 (LiteRT-LM 0.21 • GPU / YNNPACK)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(start = 8.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     val statusColor = when {
                         state.ready -> MaterialTheme.colorScheme.primary
                         state.busy -> MaterialTheme.colorScheme.tertiary
@@ -189,6 +205,18 @@ fun ChatScreen(
                     ) {
                         Text(
                             text = "Nano Vision",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = { showFirebaseAiDialog = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(end = 4.dp)
+                    ) {
+                        Text(
+                            text = "Firebase AI",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold
                         )
