@@ -1,5 +1,19 @@
 {
   "skills": {
+    "aihub-device": {
+      "commit": "52472a04ac37de4d566d7af4cc2c7ab4803ce0a5",
+      "computedHash": "eec61d1b51ba3a5221f2c5b3de4746055e2507a09d9bdb26764354312d3a9484",
+      "skillPath": "tools/qaiappbuilder/factory/chat_features/aihub-device/SKILL.md",
+      "source": "qualcomm/qai-appbuilder",
+      "sourceType": "github"
+    },
+    "aipc-toolkit": {
+      "commit": "52472a04ac37de4d566d7af4cc2c7ab4803ce0a5",
+      "computedHash": "68f3d43f74bbf06485a2624ee2171b753c65b8c50e1eec6849ce8318124de6c4",
+      "skillPath": "tools/skills/qai-runner-skill/SKILL.md",
+      "source": "qualcomm/qai-appbuilder",
+      "sourceType": "github"
+    },
     "app-store-screenshots": {
       "computedHash": "",
       "skillPath": "skills/app-store-screenshots/SKILL.md",
@@ -10,6 +24,34 @@
       "computedHash": "",
       "skillPath": "SKILL.md",
       "source": "drjacky/claude-android-ninja",
+      "sourceType": "github"
+    },
+    "executorch-direct-runtime": {
+      "commit": "52472a04ac37de4d566d7af4cc2c7ab4803ce0a5",
+      "computedHash": "e21dd78dc58f502223c85c7bd77c6341260db538e27265604ecd7014a10eca97",
+      "skillPath": "tools/qaiappbuilder/factory/chat_features/model-builder/executorch-direct-runtime/SKILL.md",
+      "source": "qualcomm/qai-appbuilder",
+      "sourceType": "github"
+    },
+    "genie-api-service-docs": {
+      "commit": "52472a04ac37de4d566d7af4cc2c7ab4803ce0a5",
+      "computedHash": "408760508b628b66388fa96c4f5115c5bb92097d3eb075a25867ecaf228ee6fd",
+      "skillPath": "tools/skills/knowledge-skills/genie_api_service/SKILL.md",
+      "source": "qualcomm/qai-appbuilder",
+      "sourceType": "github"
+    },
+    "qai-appbuilder-docs": {
+      "commit": "52472a04ac37de4d566d7af4cc2c7ab4803ce0a5",
+      "computedHash": "a74ab14ebdfb7bd30e2507efd491e30364f2b6fc16ed16692896f1f6ed678c07",
+      "skillPath": "tools/skills/knowledge-skills/qai_app_builder/SKILL.md",
+      "source": "qualcomm/qai-appbuilder",
+      "sourceType": "github"
+    },
+    "tflite-direct-runtime": {
+      "commit": "52472a04ac37de4d566d7af4cc2c7ab4803ce0a5",
+      "computedHash": "0fa676039fc96a041fa04fcdf2accd635197b95723f8aac0fdb8e4b9bf044828",
+      "skillPath": "tools/qaiappbuilder/factory/chat_features/model-builder/tflite-direct-runtime/SKILL.md",
+      "source": "qualcomm/qai-appbuilder",
       "sourceType": "github"
     },
     "vulkan-compute": {
