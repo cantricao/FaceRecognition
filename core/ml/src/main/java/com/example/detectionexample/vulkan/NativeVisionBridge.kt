@@ -243,6 +243,22 @@ object NativeVisionBridge {
             null
         }
 
+    fun detectLiteRtExternalAhwb(
+        handle: Long,
+        srcCameraHb: HardwareBuffer,
+        rotationDegrees: Int,
+        mirrorHorizontal: Boolean,
+        isScrfd: Boolean,
+        scoreThreshold: Float
+    ): FloatArray? =
+        if (isVulkanReady() && handle != 0L) {
+            nativeDetectLiteRtExternalAhwb(
+                handle, srcCameraHb, rotationDegrees, mirrorHorizontal, isScrfd, scoreThreshold
+            )
+        } else {
+            null
+        }
+
     fun extractLiteRtAhwb(handle: Long, faceRgbaHb: HardwareBuffer): FloatArray? =
         if (isVulkanReady() && handle != 0L) {
             nativeExtractLiteRtAhwb(handle, faceRgbaHb)
@@ -357,10 +373,16 @@ object NativeVisionBridge {
             false
         }
 
-    fun updateFaceMesh(xyz468: FloatArray?, active: Boolean, mirrorX: Boolean = false) {
+    fun updateFaceMesh(
+        xyz468: FloatArray?,
+        active: Boolean,
+        mirrorX: Boolean = false,
+        imageWidth: Int = 0,
+        imageHeight: Int = 0,
+    ) {
         if (!isNativeLoaded || !isVulkanReady()) return
         try {
-            nativeUpdateFaceMesh(xyz468, active, mirrorX)
+            nativeUpdateFaceMesh(xyz468, active, mirrorX, imageWidth, imageHeight)
         } catch (_: UnsatisfiedLinkError) {
             // Older native binary safety guard
         }
@@ -473,6 +495,15 @@ object NativeVisionBridge {
         scoreThreshold: Float
     ): FloatArray?
 
+    private external fun nativeDetectLiteRtExternalAhwb(
+        handle: Long,
+        srcCameraHb: HardwareBuffer,
+        rotationDegrees: Int,
+        mirrorHorizontal: Boolean,
+        isScrfd: Boolean,
+        scoreThreshold: Float
+    ): FloatArray?
+
     private external fun nativeExtractLiteRtAhwb(handle: Long, faceRgbaHb: HardwareBuffer): FloatArray?
 
     private external fun nativeCreateOpenCvDetector(onnxPath: String, scoreThreshold: Float): Long
@@ -511,7 +542,13 @@ object NativeVisionBridge {
     private external fun nativeBenchmarkSimdKernels(iterations: Int): FloatArray
 
     private external fun nativeIsFaceMeshPbrSupported(): Boolean
-    private external fun nativeUpdateFaceMesh(xyz468: FloatArray?, active: Boolean, mirrorX: Boolean)
+    private external fun nativeUpdateFaceMesh(
+        xyz468: FloatArray?,
+        active: Boolean,
+        mirrorX: Boolean,
+        imageWidth: Int,
+        imageHeight: Int
+    )
     private external fun nativeClearFaceMesh()
     private external fun nativeUpdateFaceMeshPbr(
         metallic: Float,

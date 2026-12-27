@@ -1,0 +1,106 @@
+#version 450
+#pragma shader_stage(compute)
+
+// Single-pass fused camera preprocessing shader:
+// External AHardwareBuffer (YUV/PRIVATE via immutable VkSamplerYcbcrConversion)
+// -> mirror + rotate (0/90/180/270) + dynamic crop + bilinear resize + normalize/quantize
+// -> NHWC Tensor BLOB (FP32, packed UINT8, or packed INT8 without requiring VK_KHR_8bit_storage).
+// Skips the intermediate full-res upright RGBA8 AHardwareBuffer write+read on detect-only frames.
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(constant_id = 0) const uint OUTPUT_MODE = 0u; // 0 = FP32, 1 = UINT8, 2 = INT8
+
+layout(binding = 0) uniform sampler2D uExternalSampler;
+layout(std430, binding = 1) writeonly buffer TensorBlob {
+    uint words[];
+} uOutWords;
+
+layout(push_constant) uniform PushConstants {
+    uint dstW;
+    uint dstH;
+    uint rotationDegrees;
+    uint mirrorHorizontal;
+    float mean;
+    float invScale;
+    float cropX;
+    float cropY;
+    float cropW;
+    float cropH;
+    float quantScale;
+    float quantZeroPoint;
+} pc;
+
+vec3 sampleExternal(uint gx, uint gy) {
+    vec2 localUv = (vec2(float(gx), float(gy)) + 0.5) / vec2(float(pc.dstW), float(pc.dstH));
+    vec2 uv = vec2(pc.cropX, pc.cropY) + localUv * vec2(pc.cropW, pc.cropH);
+    if (pc.mirrorHorizontal != 0u) {
+        uv.x = 1.0 - uv.x;
+    }
+    vec2 srcUv = uv;
+    if (pc.rotationDegrees == 90u) {
+        srcUv = vec2(uv.y, 1.0 - uv.x);
+    } else if (pc.rotationDegrees == 180u) {
+        srcUv = vec2(1.0 - uv.x, 1.0 - uv.y);
+    } else if (pc.rotationDegrees == 270u) {
+        srcUv = vec2(1.0 - uv.y, uv.x);
+    }
+    return texture(uExternalSampler, clamp(srcUv, vec2(0.0), vec2(1.0))).rgb;
+}
+
+uint quantizeByte(float rgb01) {
+    float normVal = (rgb01 * 255.0 - pc.mean) * pc.invScale;
+    float invQ = (pc.quantScale > 1e-8) ? (1.0 / pc.quantScale) : 1.0;
+    float q = round(normVal * invQ + pc.quantZeroPoint);
+    if (OUTPUT_MODE == 1u) {
+        int qi = int(clamp(q, 0.0, 255.0));
+        return uint(qi) & 0xFFu;
+    } else {
+        int qi = int(clamp(q, -128.0, 127.0));
+        return uint(qi) & 0xFFu;
+    }
+}
+
+void main() {
+    uint totalPixels = pc.dstW * pc.dstH;
+    if (OUTPUT_MODE == 0u) {
+        uint pixIdx = gl_GlobalInvocationID.x;
+        if (pixIdx >= totalPixels) {
+            return;
+        }
+        uint gx = pixIdx % pc.dstW;
+        uint gy = pixIdx / pc.dstW;
+        vec3 rgb = sampleExternal(gx, gy);
+        uint baseWord = pixIdx * 3u;
+        uOutWords.words[baseWord + 0u] = floatBitsToUint((rgb.r * 255.0 - pc.mean) * pc.invScale);
+        uOutWords.words[baseWord + 1u] = floatBitsToUint((rgb.g * 255.0 - pc.mean) * pc.invScale);
+        uOutWords.words[baseWord + 2u] = floatBitsToUint((rgb.b * 255.0 - pc.mean) * pc.invScale);
+        return;
+    }
+
+    // Packed UINT8 / INT8 mode: 1 thread packs 4 consecutive bytes into 1 uint32_t word (4x less BW).
+    uint totalBytes = totalPixels * 3u;
+    uint wIdx = gl_GlobalInvocationID.x;
+    uint baseByte = wIdx * 4u;
+    if (baseByte >= totalBytes) {
+        return;
+    }
+
+    uint word = 0u;
+    uint lastPix = 0xFFFFFFFFu;
+    vec3 cachedRgb = vec3(0.0);
+    for (uint k = 0u; k < 4u; ++k) {
+        uint byteOff = baseByte + k;
+        if (byteOff >= totalBytes) {
+            break;
+        }
+        uint pixIdx = byteOff / 3u;
+        uint ch = byteOff - pixIdx * 3u;
+        if (pixIdx != lastPix) {
+            lastPix = pixIdx;
+            cachedRgb = sampleExternal(pixIdx % pc.dstW, pixIdx / pc.dstW);
+        }
+        float c = (ch == 0u) ? cachedRgb.r : ((ch == 1u) ? cachedRgb.g : cachedRgb.b);
+        word |= quantizeByte(c) << (k * 8u);
+    }
+    uOutWords.words[wIdx] = word;
+}

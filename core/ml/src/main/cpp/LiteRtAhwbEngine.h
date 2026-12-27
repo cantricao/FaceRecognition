@@ -22,6 +22,12 @@ enum class LiteRtDelegateMode : int32_t {
     NPU = 3,
 };
 
+enum class TensorElementMode : uint32_t {
+    FP32 = 0,
+    UINT8 = 1,
+    INT8 = 2,
+};
+
 struct OutputTensorData {
     std::vector<float> values;
     std::vector<int32_t> shape;
@@ -50,6 +56,9 @@ public:
     uint32_t inputWidth() const { return inputW_; }
     uint32_t inputHeight() const { return inputH_; }
     uint32_t inputChannels() const { return inputC_; }
+    TensorElementMode inputElementMode() const { return inputElementMode_; }
+    float inputQuantScale() const { return inputQuantScale_; }
+    float inputQuantZeroPoint() const { return inputQuantZeroPoint_; }
     bool isLoaded() const { return compiledModel_ != nullptr; }
     std::string delegationSummary() const;
 
@@ -72,6 +81,9 @@ private:
     uint32_t inputW_ = 0;
     uint32_t inputH_ = 0;
     uint32_t inputC_ = 3;
+    TensorElementMode inputElementMode_ = TensorElementMode::FP32;
+    float inputQuantScale_ = 1.0f;
+    float inputQuantZeroPoint_ = 0.0f;
 };
 
 }  // namespace vulkan_vision

@@ -342,6 +342,29 @@ bool LiteRtAhwbEngine::inspectModelShapes() {
         inputW_ = static_cast<uint32_t>(inputType_.layout.dimensions[1]);
         inputC_ = static_cast<uint32_t>(inputType_.layout.dimensions[2]);
     }
+
+    inputElementMode_ = TensorElementMode::FP32;
+    inputQuantScale_ = 1.0f;
+    inputQuantZeroPoint_ = 0.0f;
+    if (inputType_.element_type == kLiteRtElementTypeUInt8) {
+        inputElementMode_ = TensorElementMode::UINT8;
+    } else if (inputType_.element_type == kLiteRtElementTypeInt8) {
+        inputElementMode_ = TensorElementMode::INT8;
+    }
+    if (inputElementMode_ != TensorElementMode::FP32) {
+        LiteRtQuantizationTypeId qType = kLiteRtQuantizationNone;
+        if (LiteRtGetQuantizationTypeId(inputTensor, &qType) == kLiteRtStatusOk &&
+            qType == kLiteRtQuantizationPerTensor) {
+            LiteRtQuantizationPerTensor perTensor{};
+            if (LiteRtGetPerTensorQuantization(inputTensor, &perTensor) == kLiteRtStatusOk &&
+                perTensor.scale > 1e-8f) {
+                inputQuantScale_ = perTensor.scale;
+                inputQuantZeroPoint_ = static_cast<float>(perTensor.zero_point);
+            }
+        }
+        VV_LOGI("LiteRtAhwbEngine detected quantized input mode=%u scale=%f zp=%f",
+                static_cast<uint32_t>(inputElementMode_), inputQuantScale_, inputQuantZeroPoint_);
+    }
     return inputW_ > 0 && inputH_ > 0;
 }
 

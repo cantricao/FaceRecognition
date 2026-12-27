@@ -257,7 +257,9 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeDetectLiteRtAh
 
     const float scale = (isScrfd == JNI_TRUE) ? (1.0f / 128.0f) : (1.0f / 127.5f);
     PreprocessedBlobResult pre = AhwbPipelineBuffers::instance().preprocessRgbaToBlob(
-        rgba, engine->inputWidth(), engine->inputHeight(), 127.5f, scale);
+        rgba, engine->inputWidth(), engine->inputHeight(), 127.5f, scale,
+        0.0f, 0.0f, 1.0f, 1.0f,
+        engine->inputElementMode(), engine->inputQuantScale(), engine->inputQuantZeroPoint());
     if (!pre.blobAhwb) return nullptr;
 
     const auto inferStart = std::chrono::steady_clock::now();
@@ -306,6 +308,77 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeDetectLiteRtAh
     return toJFloatArray(env, PostProcessor::packDetections(dets));
 }
 
+// Single-pass fused external YUV/PRIVATE camera AHardwareBuffer -> FP32/UINT8/INT8 BLOB -> LiteRT.
+// Bypasses the intermediate full-res upright RGBA8 AHardwareBuffer write+read on detect-only frames.
+JNIEXPORT jfloatArray JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeDetectLiteRtExternalAhwb(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jobject srcCameraHb,
+    jint rotationDegrees, jboolean mirrorHorizontal,
+    jboolean isScrfd, jfloat scoreThreshold) {
+    auto* engine = reinterpret_cast<LiteRtAhwbEngine*>(handle);
+    if (!engine || !srcCameraHb) return nullptr;
+    AHardwareBuffer* src = AHardwareBuffer_fromHardwareBuffer(env, srcCameraHb);
+    if (!src) return nullptr;
+
+    AHardwareBuffer_Desc desc{};
+    AHardwareBuffer_describe(src, &desc);
+    const uint32_t rot = static_cast<uint32_t>((rotationDegrees % 360 + 360) % 360);
+    const bool rotated = (rot == 90u || rot == 270u);
+    const float imgW = static_cast<float>(rotated ? desc.height : desc.width);
+    const float imgH = static_cast<float>(rotated ? desc.width : desc.height);
+
+    const float scale = (isScrfd == JNI_TRUE) ? (1.0f / 128.0f) : (1.0f / 127.5f);
+    PreprocessedBlobResult pre = AhwbPipelineBuffers::instance().preprocessExternalAhwbToBlob(
+        src, rot, mirrorHorizontal == JNI_TRUE,
+        engine->inputWidth(), engine->inputHeight(), 127.5f, scale,
+        0.0f, 0.0f, 1.0f, 1.0f,
+        engine->inputElementMode(), engine->inputQuantScale(), engine->inputQuantZeroPoint());
+    if (!pre.blobAhwb) return nullptr;
+
+    const auto inferStart = std::chrono::steady_clock::now();
+    std::vector<OutputTensorData> outputs;
+    const bool ok = engine->runWithAhwbBlob(pre.blobAhwb, pre.syncFenceFd, outputs);
+    const float inferMs = std::chrono::duration<float, std::milli>(
+        std::chrono::steady_clock::now() - inferStart).count();
+    VulkanContext::instance().recordStageSample(PipelineStage::INFERENCE, inferMs);
+    if (!ok || outputs.empty()) return nullptr;
+
+    const auto postStart = std::chrono::steady_clock::now();
+    std::vector<DetectionResult> dets;
+    if (isScrfd == JNI_TRUE && outputs.size() >= 9) {
+        std::vector<FloatTensorView> views;
+        views.reserve(outputs.size());
+        for (const auto& t : outputs) {
+            size_t rows = 0;
+            size_t cols = 0;
+            if (t.shape.size() >= 2) {
+                cols = static_cast<size_t>(std::max(0, t.shape.back()));
+                rows = static_cast<size_t>(std::max(0, t.shape[t.shape.size() - 2]));
+            } else if (t.shape.size() == 1) {
+                rows = static_cast<size_t>(std::max(0, t.shape[0]));
+                cols = 1;
+            }
+            views.push_back(FloatTensorView{t.values.data(), t.values.size(), rows, cols});
+        }
+        dets = PostProcessor::decodeScrfdTflite(
+            views, engine->inputWidth(), engine->inputHeight(),
+            imgW, imgH, scoreThreshold);
+    } else if (outputs.size() >= 4) {
+        dets = PostProcessor::decodeMobileNetSsd(
+            outputs[0].values.data(), outputs[0].values.size(),
+            outputs[1].values.data(), outputs[1].values.size(),
+            outputs[2].values.data(), outputs[2].values.size(),
+            outputs[3].values.data(), outputs[3].values.size(),
+            imgW, imgH, scoreThreshold);
+    }
+    const float postMs = std::chrono::duration<float, std::milli>(
+        std::chrono::steady_clock::now() - postStart).count();
+    VulkanContext::instance().recordStageSample(PipelineStage::POSTPROCESS, postMs);
+
+    VulkanOverlayState::instance().updateFromDetections(dets, imgW, imgH);
+    return toJFloatArray(env, PostProcessor::packDetections(dets));
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeExtractLiteRtAhwb(
     JNIEnv* env, jobject /*thiz*/, jlong handle, jobject faceRgbaHb) {
@@ -315,7 +388,9 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeExtractLiteRtA
     if (!rgba) return nullptr;
 
     PreprocessedBlobResult pre = AhwbPipelineBuffers::instance().preprocessRgbaToBlob(
-        rgba, engine->inputWidth(), engine->inputHeight(), 127.5f, 1.0f / 127.5f);
+        rgba, engine->inputWidth(), engine->inputHeight(), 127.5f, 1.0f / 127.5f,
+        0.0f, 0.0f, 1.0f, 1.0f,
+        engine->inputElementMode(), engine->inputQuantScale(), engine->inputQuantZeroPoint());
     if (!pre.blobAhwb) return nullptr;
 
     const auto inferStart = std::chrono::steady_clock::now();
@@ -621,7 +696,8 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeIsFaceMeshPbrS
 
 JNIEXPORT void JNICALL
 Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeUpdateFaceMesh(
-    JNIEnv* env, jobject /*thiz*/, jfloatArray xyz468, jboolean active, jboolean mirrorX) {
+    JNIEnv* env, jobject /*thiz*/, jfloatArray xyz468, jboolean active, jboolean mirrorX,
+    jint imageWidth, jint imageHeight) {
     if (!xyz468) {
         VulkanFaceMeshState::instance().clearMesh();
         return;
@@ -634,7 +710,9 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeUpdateFaceMesh
     std::vector<float> buf(kFaceMeshLandmarkCount * 3u);
     env->GetFloatArrayRegion(xyz468, 0, static_cast<jsize>(buf.size()), buf.data());
     VulkanFaceMeshState::instance().updateLandmarks(
-        buf.data(), buf.size(), active == JNI_TRUE, mirrorX == JNI_TRUE);
+        buf.data(), buf.size(), active == JNI_TRUE, mirrorX == JNI_TRUE,
+        static_cast<uint32_t>(std::max(0, imageWidth)),
+        static_cast<uint32_t>(std::max(0, imageHeight)));
 }
 
 JNIEXPORT void JNICALL

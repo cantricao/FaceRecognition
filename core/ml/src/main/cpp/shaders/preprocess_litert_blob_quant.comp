@@ -1,0 +1,87 @@
+#version 450
+#pragma shader_stage(compute)
+
+// Quantization-capable RGBA8 -> NHWC Tensor BLOB shader (FP32, packed UINT8, or packed INT8).
+// Uses specialization constant OUTPUT_MODE and uint32 word writes so no VK_KHR_8bit_storage is needed.
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(constant_id = 0) const uint OUTPUT_MODE = 0u; // 0 = FP32, 1 = UINT8, 2 = INT8
+
+layout(binding = 0) uniform sampler2D uInputRgba;
+layout(std430, binding = 1) writeonly buffer TensorBlob {
+    uint words[];
+} uOutWords;
+
+layout(push_constant) uniform PushConstants {
+    uint dstW;
+    uint dstH;
+    float mean;
+    float invScale;
+    float cropX;
+    float cropY;
+    float cropW;
+    float cropH;
+    float quantScale;
+    float quantZeroPoint;
+    uint pad0;
+    uint pad1;
+} pc;
+
+vec3 sampleRgba(uint gx, uint gy) {
+    vec2 localUv = (vec2(float(gx), float(gy)) + 0.5) / vec2(float(pc.dstW), float(pc.dstH));
+    vec2 srcUv = vec2(pc.cropX, pc.cropY) + localUv * vec2(pc.cropW, pc.cropH);
+    return texture(uInputRgba, clamp(srcUv, vec2(0.0), vec2(1.0))).rgb;
+}
+
+uint quantizeByte(float rgb01) {
+    float normVal = (rgb01 * 255.0 - pc.mean) * pc.invScale;
+    float invQ = (pc.quantScale > 1e-8) ? (1.0 / pc.quantScale) : 1.0;
+    float q = round(normVal * invQ + pc.quantZeroPoint);
+    if (OUTPUT_MODE == 1u) {
+        return uint(int(clamp(q, 0.0, 255.0))) & 0xFFu;
+    } else {
+        return uint(int(clamp(q, -128.0, 127.0))) & 0xFFu;
+    }
+}
+
+void main() {
+    uint totalPixels = pc.dstW * pc.dstH;
+    if (OUTPUT_MODE == 0u) {
+        uint pixIdx = gl_GlobalInvocationID.x;
+        if (pixIdx >= totalPixels) {
+            return;
+        }
+        vec3 rgb = sampleRgba(pixIdx % pc.dstW, pixIdx / pc.dstW);
+        uint baseWord = pixIdx * 3u;
+        uOutWords.words[baseWord + 0u] = floatBitsToUint((rgb.r * 255.0 - pc.mean) * pc.invScale);
+        uOutWords.words[baseWord + 1u] = floatBitsToUint((rgb.g * 255.0 - pc.mean) * pc.invScale);
+        uOutWords.words[baseWord + 2u] = floatBitsToUint((rgb.b * 255.0 - pc.mean) * pc.invScale);
+        return;
+    }
+
+    uint totalBytes = totalPixels * 3u;
+    uint wIdx = gl_GlobalInvocationID.x;
+    uint baseByte = wIdx * 4u;
+    if (baseByte >= totalBytes) {
+        return;
+    }
+
+    uint word = 0u;
+    uint lastPix = 0xFFFFFFFFu;
+    vec3 cachedRgb = vec3(0.0);
+    for (uint k = 0u; k < 4u; ++k) {
+        uint byteOff = baseByte + k;
+        if (byteOff >= totalBytes) {
+            break;
+        }
+        uint pixIdx = byteOff / 3u;
+        uint ch = byteOff - pixIdx * 3u;
+        if (pixIdx != lastPix) {
+            lastPix = pixIdx;
+            cachedRgb = sampleRgba(pixIdx % pc.dstW, pixIdx / pc.dstW);
+        }
+        float c = (ch == 0u) ? cachedRgb.r : ((ch == 1u) ? cachedRgb.g : cachedRgb.b);
+        word |= quantizeByte(c) << (k * 8u);
+    }
+    uOutWords.words[wIdx] = word;
+}
