@@ -199,6 +199,14 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeConvertCameraA
 
 // --- LiteRT C++ AHardwareBuffer Detector & Extractor ---
 
+JNIEXPORT void JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeConfigureQairtPaths(
+    JNIEnv* env, jobject /*thiz*/, jstring nativeLibDir, jstring compilerCacheDir) {
+    LiteRtAhwbEngine::configureQairtPaths(
+        jstringToString(env, nativeLibDir),
+        jstringToString(env, compilerCacheDir));
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeCreateLiteRtEngine(
     JNIEnv* env, jobject /*thiz*/, jobject assetManager, jstring modelName, jint delegateMode) {
@@ -209,6 +217,15 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeCreateLiteRtEn
         return 0L;
     }
     return reinterpret_cast<jlong>(engine.release());
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeGetLiteRtDelegationSummary(
+    JNIEnv* env, jobject /*thiz*/, jlong handle) {
+    auto* engine = reinterpret_cast<LiteRtAhwbEngine*>(handle);
+    if (!engine) return env->NewStringUTF("unloaded");
+    const std::string summary = engine->delegationSummary();
+    return env->NewStringUTF(summary.c_str());
 }
 
 JNIEXPORT void JNICALL

@@ -58,7 +58,16 @@ android {
 
     packaging {
         jniLibs {
+            useLegacyPackaging = true
             pickFirsts += ['**/libc++_shared.so']
+            // Retain QNN HTP V68-V85 runtime, Prepare, System, and LiteRT Qualcomm dispatch/plugin;
+            // drop legacy DSP v66 and unused QNN GPU backends (~19.3 MB uncompressed).
+            excludes += [
+                '**/libQnnDsp.so',
+                '**/libQnnDspV66Skel.so',
+                '**/libQnnDspV66Stub.so',
+                '**/libQnnGpu.so'
+            ]
         }
         resources {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'

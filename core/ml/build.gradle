@@ -50,7 +50,13 @@ android {
 
     packaging {
         jniLibs {
-            excludes += ['**/libLiteRt.so']
+            excludes += [
+                '**/libLiteRt.so',
+                '**/libQnnDsp.so',
+                '**/libQnnDspV66Skel.so',
+                '**/libQnnDspV66Stub.so',
+                '**/libQnnGpu.so'
+            ]
         }
     }
 
@@ -182,6 +188,13 @@ dependencies {
     implementation libs.litert
     implementation libs.litert.gpu
     implementation libs.litert.support
+    implementation libs.litert.npu.runtime.qualcomm
+    implementation libs.litert.npu.runtime.mediatek
+    implementation libs.litert.npu.runtime.google.tensor
+    implementation libs.qnn.runtime
+    // Samsung Exynos AI LiteCore (ENN) has no prebuilt Maven AAR yet in LiteRT 2.5.0.
+    // Drop a source-built arm64-v8a libLiteRtDispatch_Samsung.so into
+    // core/ml/src/main/jniLibs/arm64-v8a/ (see docs/samsung-npu-setup.md) to enable it.
     litertAar libs.litert
     implementation libs.mlkit.face.detection
     implementation libs.opencv

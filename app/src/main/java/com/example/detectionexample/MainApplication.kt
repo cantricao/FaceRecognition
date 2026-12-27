@@ -7,6 +7,7 @@ import androidx.camera.core.CameraXConfig
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.example.detectionexample.firebaseai.FirebaseAiLogicManager
+import com.example.detectionexample.litert.LiteRtEnvironment
 import dagger.hilt.android.HiltAndroidApp
 import java.util.concurrent.Executors
 import javax.inject.Inject
@@ -22,6 +23,7 @@ class MainApplication : Application(), CameraXConfig.Provider, Configuration.Pro
 
     override fun onCreate() {
         super.onCreate()
+        LiteRtEnvironment.initialize(this)
         firebaseAiLogicManager.initializeIfConfigured()
         // Play Engage dynamic receiver registration (required in addition to static manifest declaration)
         com.example.detectionexample.engage.EngageBroadcastReceiver.register(this)

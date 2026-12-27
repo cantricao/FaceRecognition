@@ -202,9 +202,29 @@ object NativeVisionBridge {
             null
         }
 
-    // --- LiteRT C++ AHardwareBuffer engine ---
+    // --- LiteRT C++ AHardwareBuffer engine (with QAIRT/QNN NPU support) ---
+    fun configureQairtPaths(nativeLibDir: String, compilerCacheDir: String) {
+        if (!isNativeLoaded) return
+        try {
+            nativeConfigureQairtPaths(nativeLibDir, compilerCacheDir)
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w(TAG, "nativeConfigureQairtPaths unavailable: ${e.message}")
+        }
+    }
+
     fun createLiteRtEngine(assetManager: AssetManager, modelName: String, delegateMode: Int): Long =
         if (ensureVulkanReady()) nativeCreateLiteRtEngine(assetManager, modelName, delegateMode) else 0L
+
+    fun getLiteRtDelegationSummary(handle: Long): String =
+        if (isNativeLoaded && handle != 0L) {
+            try {
+                nativeGetLiteRtDelegationSummary(handle)
+            } catch (_: UnsatisfiedLinkError) {
+                "unavailable"
+            }
+        } else {
+            "unloaded"
+        }
 
     fun destroyLiteRtEngine(handle: Long) {
         if (isNativeLoaded && handle != 0L) nativeDestroyLiteRtEngine(handle)
@@ -306,12 +326,18 @@ object NativeVisionBridge {
         mirrorHorizontal: Boolean
     ): HardwareBuffer?
 
+    private external fun nativeConfigureQairtPaths(
+        nativeLibDir: String,
+        compilerCacheDir: String
+    )
+
     private external fun nativeCreateLiteRtEngine(
         assetManager: AssetManager,
         modelName: String,
         delegateMode: Int
     ): Long
 
+    private external fun nativeGetLiteRtDelegationSummary(handle: Long): String
     private external fun nativeDestroyLiteRtEngine(handle: Long)
     private external fun nativeDetectLiteRtAhwb(
         handle: Long,

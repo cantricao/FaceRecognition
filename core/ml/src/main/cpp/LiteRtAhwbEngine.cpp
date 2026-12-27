@@ -1,13 +1,59 @@
 #include "LiteRtAhwbEngine.h"
 #include "Log.h"
 
+#include "litert/c/litert_environment_options.h"
 #include "litert/c/litert_event.h"
 #include "litert/c/litert_options.h"
 
+#include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <unistd.h>
 
 namespace vulkan_vision {
+
+namespace {
+
+std::mutex gQairtPathsMutex;
+std::string gNativeLibDir;
+std::string gCompilerCacheDir;
+
+LiteRtEnvOption makeStringEnvOption(LiteRtEnvOptionTag tag, const char* value) {
+    LiteRtAny any{};
+    any.type = kLiteRtAnyTypeString;
+    any.str_value = value;
+    return LiteRtEnvOption{tag, any};
+}
+
+}  // namespace
+
+std::string LiteRtAhwbEngine::buildAdspLibraryPath(const std::string& nativeLibDir) {
+    if (nativeLibDir.empty()) {
+        return "/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp";
+    }
+    return nativeLibDir + ";/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp";
+}
+
+void LiteRtAhwbEngine::configureQairtPaths(
+    const std::string& nativeLibDir,
+    const std::string& compilerCacheDir) {
+    {
+        std::lock_guard<std::mutex> lock(gQairtPathsMutex);
+        gNativeLibDir = nativeLibDir;
+        gCompilerCacheDir = compilerCacheDir;
+    }
+    if (!nativeLibDir.empty()) {
+        const std::string adspPath = buildAdspLibraryPath(nativeLibDir);
+        setenv("ADSP_LIBRARY_PATH", adspPath.c_str(), /*overwrite=*/1);
+        VV_LOGI("Configured QAIRT paths (libDir=%s, cacheDir=%s)",
+                nativeLibDir.c_str(), compilerCacheDir.c_str());
+    }
+}
+
+std::string LiteRtAhwbEngine::delegationSummary() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return delegationSummary_;
+}
 
 LiteRtAhwbEngine::~LiteRtAhwbEngine() {
     close();
@@ -22,6 +68,7 @@ void LiteRtAhwbEngine::close() {
     }
     outputBuffers_.clear();
     outputFloatCounts_.clear();
+    outputShapes_.clear();
     if (compiledModel_ != nullptr) {
         LiteRtDestroyCompiledModel(compiledModel_);
         compiledModel_ = nullptr;
@@ -35,6 +82,7 @@ void LiteRtAhwbEngine::close() {
         env_ = nullptr;
     }
     modelBytes_.clear();
+    delegationSummary_.clear();
     inputW_ = inputH_ = 0;
 }
 
@@ -65,8 +113,37 @@ bool LiteRtAhwbEngine::loadFromAsset(
         return false;
     }
 
-    if (LiteRtCreateEnvironment(0, nullptr, &env_) != kLiteRtStatusOk) {
-        VV_LOGE("LiteRtCreateEnvironment failed");
+    std::string libDirCopy;
+    std::string cacheDirCopy;
+    {
+        std::lock_guard<std::mutex> pathLock(gQairtPathsMutex);
+        libDirCopy = gNativeLibDir;
+        cacheDirCopy = gCompilerCacheDir;
+    }
+
+    std::vector<LiteRtEnvOption> envOpts;
+    if (!libDirCopy.empty()) {
+        envOpts.push_back(
+            makeStringEnvOption(kLiteRtEnvOptionTagCompilerPluginLibraryDir, libDirCopy.c_str()));
+        envOpts.push_back(
+            makeStringEnvOption(kLiteRtEnvOptionTagDispatchLibraryDir, libDirCopy.c_str()));
+    }
+    if (!cacheDirCopy.empty()) {
+        envOpts.push_back(
+            makeStringEnvOption(kLiteRtEnvOptionTagCompilerCacheDir, cacheDirCopy.c_str()));
+    }
+
+    LiteRtStatus envStatus = LiteRtCreateEnvironment(
+        static_cast<int>(envOpts.size()),
+        envOpts.empty() ? nullptr : envOpts.data(),
+        &env_);
+    if (envStatus != kLiteRtStatusOk && !envOpts.empty()) {
+        VV_LOGW("LiteRtCreateEnvironment with QAIRT options failed (%d), retrying default env",
+                envStatus);
+        envStatus = LiteRtCreateEnvironment(0, nullptr, &env_);
+    }
+    if (envStatus != kLiteRtStatusOk) {
+        VV_LOGE("LiteRtCreateEnvironment failed (%d)", envStatus);
         return false;
     }
 
@@ -80,6 +157,17 @@ bool LiteRtAhwbEngine::loadFromAsset(
         VV_LOGE("LiteRT failed to inspect model tensor shapes for %s", assetName);
         return false;
     }
+
+    auto tryCompile = [&](LiteRtHwAcceleratorSet accelSet) -> LiteRtStatus {
+        LiteRtOptions options = nullptr;
+        if (LiteRtCreateOptions(&options) != kLiteRtStatusOk) {
+            return kLiteRtStatusErrorMemoryAllocationFailure;
+        }
+        LiteRtSetOptionsHardwareAccelerators(options, accelSet);
+        const LiteRtStatus st = LiteRtCreateCompiledModel(env_, model_, options, &compiledModel_);
+        LiteRtDestroyOptions(options);
+        return st;
+    };
 
     LiteRtHwAcceleratorSet accel = kLiteRtHwAcceleratorCpu;
     switch (mode) {
@@ -95,24 +183,16 @@ bool LiteRtAhwbEngine::loadFromAsset(
             break;
     }
 
-    LiteRtOptions options = nullptr;
-    if (LiteRtCreateOptions(&options) != kLiteRtStatusOk) {
-        return false;
+    LiteRtStatus status = tryCompile(accel);
+    if (status != kLiteRtStatusOk && mode == LiteRtDelegateMode::NPU) {
+        VV_LOGW("LiteRT NPU/QAIRT compilation failed (%d) for %s, falling back to GPU|CPU",
+                status, assetName);
+        status = tryCompile(kLiteRtHwAcceleratorGpu | kLiteRtHwAcceleratorCpu);
     }
-    LiteRtSetOptionsHardwareAccelerators(options, accel);
-
-    LiteRtStatus status = LiteRtCreateCompiledModel(env_, model_, options, &compiledModel_);
-    LiteRtDestroyOptions(options);
-
     if (status != kLiteRtStatusOk && mode != LiteRtDelegateMode::CPU) {
         VV_LOGW("LiteRT accelerator compilation failed (%d) for %s, falling back to CPU",
                 status, assetName);
-        LiteRtOptions cpuOpts = nullptr;
-        if (LiteRtCreateOptions(&cpuOpts) == kLiteRtStatusOk) {
-            LiteRtSetOptionsHardwareAccelerators(cpuOpts, kLiteRtHwAcceleratorCpu);
-            status = LiteRtCreateCompiledModel(env_, model_, cpuOpts, &compiledModel_);
-            LiteRtDestroyOptions(cpuOpts);
-        }
+        status = tryCompile(kLiteRtHwAcceleratorCpu);
     }
     if (status != kLiteRtStatusOk || !compiledModel_) {
         VV_LOGE("LiteRtCreateCompiledModel failed (%d) for %s", status, assetName);
@@ -124,9 +204,52 @@ bool LiteRtAhwbEngine::loadFromAsset(
         return false;
     }
 
-    VV_LOGI("LiteRtAhwbEngine loaded %s (%ux%ux%u, outputs=%zu, mode=%d)",
-            assetName, inputW_, inputH_, inputC_, outputBuffers_.size(), static_cast<int>(mode));
+    recordDelegationMetrics(assetName, mode);
+    VV_LOGI("LiteRtAhwbEngine loaded %s (%ux%ux%u, outputs=%zu, mode=%d, %s)",
+            assetName, inputW_, inputH_, inputC_, outputBuffers_.size(),
+            static_cast<int>(mode), delegationSummary_.c_str());
     return true;
+}
+
+void LiteRtAhwbEngine::recordDelegationMetrics(const char* assetName, LiteRtDelegateMode mode) {
+    bool fullyAccel = false;
+    bool nonCpuOnly = false;
+    (void)LiteRtCompiledModelIsFullyAccelerated(compiledModel_, &fullyAccel);
+    (void)LiteRtCompiledModelIsNonCpuFullyAccelerated(compiledModel_, &nonCpuOnly);
+
+    std::ostringstream oss;
+    oss << "mode=" << static_cast<int>(mode)
+        << ", fullyAccel=" << (fullyAccel ? "true" : "false")
+        << ", nonCpuOnly=" << (nonCpuOnly ? "true" : "false");
+
+    LiteRtDelegationMetricsConst metrics = nullptr;
+    if (LiteRtCompiledModelGetDelegationMetrics(compiledModel_, &metrics) == kLiteRtStatusOk &&
+        metrics != nullptr) {
+        int totalNodes = 0;
+        LiteRtParamIndex numAccels = 0;
+        (void)LiteRtGetDelegationMetricsTotalNodeCount(metrics, &totalNodes);
+        (void)LiteRtGetNumDelegationMetricsAccelerators(metrics, &numAccels);
+        oss << ", totalNodes=" << totalNodes << ", delegates=[";
+        for (LiteRtParamIndex i = 0; i < numAccels; ++i) {
+            LiteRtAcceleratorDelegationMetricsConst accelMetrics = nullptr;
+            if (LiteRtGetDelegationMetricsAccelerator(metrics, i, &accelMetrics) != kLiteRtStatusOk ||
+                accelMetrics == nullptr) {
+                continue;
+            }
+            const char* name = "unknown";
+            int delegatedNodes = 0;
+            int partitions = 0;
+            (void)LiteRtGetAcceleratorDelegationMetricsName(accelMetrics, &name);
+            (void)LiteRtGetAcceleratorDelegationMetricsDelegatedNodeCount(accelMetrics, &delegatedNodes);
+            (void)LiteRtGetAcceleratorDelegationMetricsPartitionCount(accelMetrics, &partitions);
+            if (i > 0) oss << "; ";
+            oss << (name ? name : "unknown") << ":" << delegatedNodes << "/" << totalNodes
+                << " (" << partitions << " part)";
+        }
+        oss << "]";
+    }
+    delegationSummary_ = oss.str();
+    (void)assetName;
 }
 
 bool LiteRtAhwbEngine::inspectModelShapes() {

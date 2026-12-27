@@ -2,6 +2,8 @@ package com.example.detectionexample.vulkan
 
 import com.example.detectionexample.config.DeviceType
 import com.example.detectionexample.config.ModelConfig
+import com.example.detectionexample.litert.LiteRtEnvironment
+import com.example.detectionexample.litert.NpuVendor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,6 +20,7 @@ class VulkanPipelineConfigTest {
     fun deviceType_containsVulkanAndRemovesNnapi() {
         val names = DeviceType.entries.map { it.name }
         assertTrue(names.contains("VULKAN"))
+        assertTrue(names.contains("NPU"))
         assertFalse(names.contains("NNAPI"))
     }
 
@@ -26,6 +29,53 @@ class VulkanPipelineConfigTest {
         assertEquals(DeviceType.VULKAN, ModelConfig.DETECTOR_DEFAULT_DEVICE)
         assertEquals(DeviceType.VULKAN, ModelConfig.EXTRACTOR_DEFAULT_DEVICE)
         assertEquals("ncnn_scrfd_vulkan", ModelConfig.NCNN_SCRFD_CODENAME)
+    }
+
+    @Test
+    fun qairtEnv_buildsExpectedAdspLibraryPathAndBridgeDefaults() {
+        val customPath = LiteRtEnvironment.buildAdspLibraryPath("/data/app/pkg/lib/arm64")
+        assertTrue(customPath.startsWith("/data/app/pkg/lib/arm64;"))
+        assertTrue(customPath.contains("/system/lib/rfsa/adsp"))
+        assertTrue(customPath.contains("/vendor/lib/rfsa/adsp"))
+        assertTrue(customPath.endsWith("/dsp"))
+
+        val emptyPath = LiteRtEnvironment.buildAdspLibraryPath("   ")
+        assertFalse(emptyPath.startsWith(";"))
+        assertEquals("/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp", emptyPath)
+
+        assertEquals(3, NativeVisionBridge.DELEGATE_NPU)
+        assertEquals("unloaded", NativeVisionBridge.getLiteRtDelegationSummary(0L))
+    }
+
+    @Test
+    fun resolvePrimaryNpuVendor_handlesAllSupportedVendorsAndSamsungDispatchGate() {
+        assertEquals(
+            NpuVendor.QUALCOMM,
+            LiteRtEnvironment.resolvePrimaryNpuVendor(true, true, true, true, true)
+        )
+        assertEquals(
+            NpuVendor.MEDIATEK,
+            LiteRtEnvironment.resolvePrimaryNpuVendor(false, true, false, false, false)
+        )
+        assertEquals(
+            NpuVendor.GOOGLE_TENSOR,
+            LiteRtEnvironment.resolvePrimaryNpuVendor(false, false, true, false, false)
+        )
+        assertEquals(
+            NpuVendor.SAMSUNG,
+            LiteRtEnvironment.resolvePrimaryNpuVendor(false, false, false, true, true)
+        )
+        assertEquals(
+            NpuVendor.NONE,
+            LiteRtEnvironment.resolvePrimaryNpuVendor(false, false, false, true, false)
+        )
+        assertEquals(
+            NpuVendor.NONE,
+            LiteRtEnvironment.resolvePrimaryNpuVendor(false, false, false, false, true)
+        )
+        val summary = LiteRtEnvironment.formatNpuStatusSummary()
+        assertTrue(summary.contains("tensor="))
+        assertTrue(summary.contains("dispatchBundled="))
     }
 
     @Test

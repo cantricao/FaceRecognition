@@ -50,17 +50,28 @@ open class TfliteExtractor(
 
     init {
         executor.submit {
-            if (device == DeviceType.VULKAN && NativeVisionBridge.ensureVulkanReady()) {
+            LiteRtEnvironment.initialize(context)
+            val nativeDelegateMode = when (device) {
+                DeviceType.VULKAN -> NativeVisionBridge.DELEGATE_VULKAN
+                DeviceType.NPU -> NativeVisionBridge.DELEGATE_NPU
+                else -> null
+            }
+            if (nativeDelegateMode != null && NativeVisionBridge.ensureVulkanReady()) {
                 nativeLiteRtHandle = NativeVisionBridge.createLiteRtEngine(
                     context.assets,
                     modelPath,
-                    NativeVisionBridge.DELEGATE_VULKAN
+                    nativeDelegateMode
                 )
                 if (nativeLiteRtHandle != 0L) {
-                    Log.d(TAG, "Initialized native LiteRT Vulkan AHardwareBuffer extractor for $modelPath")
+                    val summary = NativeVisionBridge.getLiteRtDelegationSummary(nativeLiteRtHandle)
+                    Log.i(
+                        TAG,
+                        "Initialized native LiteRT AHardwareBuffer extractor ($device, " +
+                            "${LiteRtEnvironment.formatNpuStatusSummary()}) for $modelPath [$summary]"
+                    )
                     return@submit
                 }
-                Log.w(TAG, "Native Vulkan extractor unavailable, falling back to LiteRT JVM")
+                Log.w(TAG, "Native $device extractor unavailable, falling back to LiteRT JVM")
             }
             try {
                 val options = when (device) {
@@ -72,13 +83,15 @@ open class TfliteExtractor(
                     }
                     DeviceType.NPU -> {
                         CompiledModel.Options(Accelerator.NPU, Accelerator.GPU, Accelerator.CPU).apply {
-                            try {
-                                qualcommOptions = CompiledModel.QualcommOptions(
-                                    htpPerformanceMode = CompiledModel.QualcommOptions.HtpPerformanceMode.BURST,
-                                    optimizationLevel = CompiledModel.QualcommOptions.OptimizationLevel.HTP_OPTIMIZE_FOR_INFERENCE
-                                )
-                            } catch (e: Throwable) {
-                                Log.w(TAG, "Qualcomm NPU options not applicable: ${e.message}")
+                            if (LiteRtEnvironment.isQualcommNpuSupported) {
+                                try {
+                                    qualcommOptions = CompiledModel.QualcommOptions(
+                                        htpPerformanceMode = CompiledModel.QualcommOptions.HtpPerformanceMode.BURST,
+                                        optimizationLevel = CompiledModel.QualcommOptions.OptimizationLevel.HTP_OPTIMIZE_FOR_INFERENCE
+                                    )
+                                } catch (e: Throwable) {
+                                    Log.w(TAG, "Qualcomm NPU options not applicable: ${e.message}")
+                                }
                             }
                         }
                     }

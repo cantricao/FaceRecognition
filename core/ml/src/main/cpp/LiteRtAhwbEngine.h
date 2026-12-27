@@ -32,6 +32,11 @@ public:
     LiteRtAhwbEngine() = default;
     ~LiteRtAhwbEngine();
 
+    static void configureQairtPaths(
+        const std::string& nativeLibDir,
+        const std::string& compilerCacheDir);
+    static std::string buildAdspLibraryPath(const std::string& nativeLibDir);
+
     bool loadFromAsset(AAssetManager* mgr, const char* assetName, LiteRtDelegateMode mode);
     void close();
 
@@ -46,12 +51,14 @@ public:
     uint32_t inputHeight() const { return inputH_; }
     uint32_t inputChannels() const { return inputC_; }
     bool isLoaded() const { return compiledModel_ != nullptr; }
+    std::string delegationSummary() const;
 
 private:
     bool createOutputBuffers();
     bool inspectModelShapes();
+    void recordDelegationMetrics(const char* assetName, LiteRtDelegateMode mode);
 
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
     std::vector<uint8_t> modelBytes_;
     LiteRtEnvironment env_ = nullptr;
     LiteRtModel model_ = nullptr;
@@ -60,6 +67,7 @@ private:
     std::vector<LiteRtTensorBuffer> outputBuffers_;
     std::vector<size_t> outputFloatCounts_;
     std::vector<std::vector<int32_t>> outputShapes_;
+    std::string delegationSummary_;
 
     uint32_t inputW_ = 0;
     uint32_t inputH_ = 0;
