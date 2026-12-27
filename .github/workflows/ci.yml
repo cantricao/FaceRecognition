@@ -117,7 +117,7 @@ jobs:
   build:
     name: Build APK & App Bundle
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     needs: [test-and-coverage, screenshot-tests]
     steps:
       - name: Checkout Code
@@ -134,12 +134,14 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-strict-match: true
 
       - name: Grant Execute Permission for Gradlew
         run: chmod +x gradlew
 
       - name: Build Debug and Release Binaries
-        run: ./gradlew :app:assembleDebug :app:bundleRelease --stacktrace
+        run: ./gradlew :app:assembleDebug :app:bundleRelease --stacktrace || ./gradlew :app:assembleDebug :app:bundleRelease --refresh-dependencies --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
