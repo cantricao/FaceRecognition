@@ -255,9 +255,12 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeDetectLiteRtAh
     AHardwareBuffer_Desc desc{};
     AHardwareBuffer_describe(rgba, &desc);
 
-    const float scale = (isScrfd == JNI_TRUE) ? (1.0f / 128.0f) : (1.0f / 127.5f);
+    const float defaultScale = (isScrfd == JNI_TRUE) ? (1.0f / 128.0f) : (1.0f / 127.5f);
+    float normMean = 127.5f;
+    float normScale = defaultScale;
+    engine->resolvePreprocessNorm(127.5f, defaultScale, normMean, normScale);
     PreprocessedBlobResult pre = AhwbPipelineBuffers::instance().preprocessRgbaToBlob(
-        rgba, engine->inputWidth(), engine->inputHeight(), 127.5f, scale,
+        rgba, engine->inputWidth(), engine->inputHeight(), normMean, normScale,
         0.0f, 0.0f, 1.0f, 1.0f,
         engine->inputElementMode(), engine->inputQuantScale(), engine->inputQuantZeroPoint());
     if (!pre.blobAhwb) return nullptr;
@@ -327,10 +330,13 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeDetectLiteRtEx
     const float imgW = static_cast<float>(rotated ? desc.height : desc.width);
     const float imgH = static_cast<float>(rotated ? desc.width : desc.height);
 
-    const float scale = (isScrfd == JNI_TRUE) ? (1.0f / 128.0f) : (1.0f / 127.5f);
+    const float defaultScale = (isScrfd == JNI_TRUE) ? (1.0f / 128.0f) : (1.0f / 127.5f);
+    float normMean = 127.5f;
+    float normScale = defaultScale;
+    engine->resolvePreprocessNorm(127.5f, defaultScale, normMean, normScale);
     PreprocessedBlobResult pre = AhwbPipelineBuffers::instance().preprocessExternalAhwbToBlob(
         src, rot, mirrorHorizontal == JNI_TRUE,
-        engine->inputWidth(), engine->inputHeight(), 127.5f, scale,
+        engine->inputWidth(), engine->inputHeight(), normMean, normScale,
         0.0f, 0.0f, 1.0f, 1.0f,
         engine->inputElementMode(), engine->inputQuantScale(), engine->inputQuantZeroPoint());
     if (!pre.blobAhwb) return nullptr;
@@ -387,8 +393,12 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeExtractLiteRtA
     AHardwareBuffer* rgba = AHardwareBuffer_fromHardwareBuffer(env, faceRgbaHb);
     if (!rgba) return nullptr;
 
+    const float defaultScale = 1.0f / 127.5f;
+    float normMean = 127.5f;
+    float normScale = defaultScale;
+    engine->resolvePreprocessNorm(127.5f, defaultScale, normMean, normScale);
     PreprocessedBlobResult pre = AhwbPipelineBuffers::instance().preprocessRgbaToBlob(
-        rgba, engine->inputWidth(), engine->inputHeight(), 127.5f, 1.0f / 127.5f,
+        rgba, engine->inputWidth(), engine->inputHeight(), normMean, normScale,
         0.0f, 0.0f, 1.0f, 1.0f,
         engine->inputElementMode(), engine->inputQuantScale(), engine->inputQuantZeroPoint());
     if (!pre.blobAhwb) return nullptr;

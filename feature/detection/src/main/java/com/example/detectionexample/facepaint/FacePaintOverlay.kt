@@ -124,8 +124,11 @@ fun FacePaintOverlay(
         // and flushed immediately when the drag ends / undo / redo / clear / UV pad finishes.
         var isUvDragging by remember { mutableStateOf(false) }
         var lastUvUploadMs by remember { mutableLongStateOf(0L) }
+        var lastUploadedKey by remember { mutableStateOf<Pair<Long, PaintSpaceMode>?>(null) }
         LaunchedEffect(uiState.uvTextureVersion, uiState.spaceMode, isUvDragging) {
             if (!uiState.use3dMeshPbr) return@LaunchedEffect
+            val uploadKey = uiState.uvTextureVersion to uiState.spaceMode
+            if (uploadKey == lastUploadedKey) return@LaunchedEffect
             if (isUvDragging) {
                 val remaining = 16L - (android.os.SystemClock.elapsedRealtime() - lastUvUploadMs)
                 if (remaining > 0L) {
@@ -134,6 +137,7 @@ fun FacePaintOverlay(
             }
             uvTextureRenderer.renderAndUpload(uiState.uvStrokes)
             lastUvUploadMs = android.os.SystemClock.elapsedRealtime()
+            lastUploadedKey = uploadKey
         }
 
         var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -212,8 +216,8 @@ fun FacePaintOverlay(
                             .pointerInput(uiState.isEraserMode, canvasSize, mirrorX) {
                                 detectDragGestures(
                                     onDragStart = { startOffset ->
-                                        isUvDragging = true
                                         val mesh = currentMesh ?: return@detectDragGestures
+                                        isUvDragging = true
                                         val (nx, ny) = FaceMeshRaycaster.viewPixelToNormalized(
                                             sx = startOffset.x,
                                             sy = startOffset.y,

@@ -344,6 +344,7 @@ bool LiteRtAhwbEngine::inspectModelShapes() {
     }
 
     inputElementMode_ = TensorElementMode::FP32;
+    inputHasQuantParams_ = false;
     inputQuantScale_ = 1.0f;
     inputQuantZeroPoint_ = 0.0f;
     if (inputType_.element_type == kLiteRtElementTypeUInt8) {
@@ -358,14 +359,66 @@ bool LiteRtAhwbEngine::inspectModelShapes() {
             LiteRtQuantizationPerTensor perTensor{};
             if (LiteRtGetPerTensorQuantization(inputTensor, &perTensor) == kLiteRtStatusOk &&
                 perTensor.scale > 1e-8f) {
+                inputHasQuantParams_ = true;
                 inputQuantScale_ = perTensor.scale;
                 inputQuantZeroPoint_ = static_cast<float>(perTensor.zero_point);
             }
         }
-        VV_LOGI("LiteRtAhwbEngine detected quantized input mode=%u scale=%f zp=%f",
-                static_cast<uint32_t>(inputElementMode_), inputQuantScale_, inputQuantZeroPoint_);
+        const float qMin = (inputElementMode_ == TensorElementMode::UINT8) ? 0.0f : -128.0f;
+        const float qMax = (inputElementMode_ == TensorElementMode::UINT8) ? 255.0f : 127.0f;
+        if (!inputHasQuantParams_) {
+            VV_LOGW("LiteRtAhwbEngine quantized input mode=%u missing per-tensor quant params; "
+                    "using fallback scale=%f zp=%f",
+                    static_cast<uint32_t>(inputElementMode_), inputQuantScale_, inputQuantZeroPoint_);
+        } else {
+            const float realMin = (qMin - inputQuantZeroPoint_) * inputQuantScale_;
+            const float realMax = (qMax - inputQuantZeroPoint_) * inputQuantScale_;
+            const bool isUnit01 = (realMin >= -0.05f && realMax >= 0.8f && realMax <= 1.2f);
+            const bool isByte255 = (realMin >= -5.0f && realMax >= 200.0f && realMax <= 260.0f);
+            const bool isSym11 = (realMin <= -0.8f && realMax >= 0.8f && realMax <= 1.2f);
+            if (!isUnit01 && !isByte255 && !isSym11) {
+                VV_LOGW("LiteRtAhwbEngine quantized input range [%.3f, %.3f] does not match "
+                        "[0,1], [0,255], or [-1,1]; caller norm will be used as-is",
+                        realMin, realMax);
+            }
+            VV_LOGI("LiteRtAhwbEngine detected quantized input mode=%u scale=%f zp=%f range=[%.3f, %.3f]",
+                    static_cast<uint32_t>(inputElementMode_), inputQuantScale_, inputQuantZeroPoint_,
+                    realMin, realMax);
+        }
     }
     return inputW_ > 0 && inputH_ > 0;
+}
+
+void LiteRtAhwbEngine::resolvePreprocessNorm(
+    float defaultMean, float defaultInvScale,
+    float& outMean, float& outInvScale) const {
+    outMean = defaultMean;
+    outInvScale = defaultInvScale;
+    if (inputElementMode_ == TensorElementMode::FP32) {
+        return;
+    }
+    if (!inputHasQuantParams_) {
+        if (inputElementMode_ == TensorElementMode::UINT8) {
+            // Unannotated UINT8 input tensors typically expect raw [0, 255] bytes.
+            outMean = 0.0f;
+            outInvScale = 1.0f;
+        }
+        return;
+    }
+    const float qMin = (inputElementMode_ == TensorElementMode::UINT8) ? 0.0f : -128.0f;
+    const float qMax = (inputElementMode_ == TensorElementMode::UINT8) ? 255.0f : 127.0f;
+    const float realMin = (qMin - inputQuantZeroPoint_) * inputQuantScale_;
+    const float realMax = (qMax - inputQuantZeroPoint_) * inputQuantScale_;
+    if (realMin >= -0.05f && realMax >= 0.8f && realMax <= 1.2f) {
+        // Quantized [0, 1] domain.
+        outMean = 0.0f;
+        outInvScale = 1.0f / 255.0f;
+    } else if (realMin >= -5.0f && realMax >= 200.0f && realMax <= 260.0f) {
+        // Quantized raw [0, 255] domain.
+        outMean = 0.0f;
+        outInvScale = 1.0f;
+    }
+    // Symmetric [-1, 1] or custom domains keep the caller's (defaultMean, defaultInvScale).
 }
 
 bool LiteRtAhwbEngine::createOutputBuffers() {

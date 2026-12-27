@@ -59,6 +59,9 @@ public:
     TensorElementMode inputElementMode() const { return inputElementMode_; }
     float inputQuantScale() const { return inputQuantScale_; }
     float inputQuantZeroPoint() const { return inputQuantZeroPoint_; }
+    void resolvePreprocessNorm(
+        float defaultMean, float defaultInvScale,
+        float& outMean, float& outInvScale) const;
     bool isLoaded() const { return compiledModel_ != nullptr; }
     std::string delegationSummary() const;
 
@@ -82,6 +85,7 @@ private:
     uint32_t inputH_ = 0;
     uint32_t inputC_ = 3;
     TensorElementMode inputElementMode_ = TensorElementMode::FP32;
+    bool inputHasQuantParams_ = false;
     float inputQuantScale_ = 1.0f;
     float inputQuantZeroPoint_ = 0.0f;
 };

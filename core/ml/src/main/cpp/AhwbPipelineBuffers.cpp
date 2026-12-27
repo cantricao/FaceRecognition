@@ -615,9 +615,16 @@ AHardwareBuffer* AhwbPipelineBuffers::convertCameraAhwbToUprightRgba(
         viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
         viewInfo.format = VK_FORMAT_UNDEFINED;
         viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        if (vkCreateImageView(vk.device(), &viewInfo, nullptr, &externalView) == VK_SUCCESS) {
-            srcView = externalView;
+        if (vkCreateImageView(vk.device(), &viewInfo, nullptr, &externalView) != VK_SUCCESS) {
+            VV_LOGE("convertCameraAhwbToRgba: vkCreateImageView failed for external YCbCr buffer");
+            vk.destroyImportedAhwbImage(srcImg);
+            return nullptr;
         }
+        srcView = externalView;
+    } else if (srcView == VK_NULL_HANDLE) {
+        VV_LOGE("convertCameraAhwbToRgba: source image view is null");
+        vk.destroyImportedAhwbImage(srcImg);
+        return nullptr;
     }
 
     VkDescriptorSetAllocateInfo dsAlloc{
@@ -866,9 +873,16 @@ PreprocessedBlobResult AhwbPipelineBuffers::preprocessExternalAhwbToBlob(
         viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
         viewInfo.format = VK_FORMAT_UNDEFINED;
         viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        if (vkCreateImageView(vk.device(), &viewInfo, nullptr, &externalView) == VK_SUCCESS) {
-            srcView = externalView;
+        if (vkCreateImageView(vk.device(), &viewInfo, nullptr, &externalView) != VK_SUCCESS) {
+            VV_LOGE("preprocessExternalAhwbToBlob: vkCreateImageView failed for external YCbCr buffer");
+            vk.destroyImportedAhwbImage(srcImg);
+            return result;
         }
+        srcView = externalView;
+    } else if (srcView == VK_NULL_HANDLE) {
+        VV_LOGE("preprocessExternalAhwbToBlob: source image view is null");
+        vk.destroyImportedAhwbImage(srcImg);
+        return result;
     }
 
     VkDescriptorSetAllocateInfo dsAlloc{

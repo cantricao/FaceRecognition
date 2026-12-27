@@ -129,11 +129,27 @@ class AnalysisViewModel @Inject constructor(
         val landmarker = faceMeshLandmarker ?: return
         if (!isFaceMeshDetecting.compareAndSet(false, true)) return
         val frameBitmap = processingBitmap
+        // Detach from the Vulkan ring-buffer AHardwareBuffer before Analyzer returns so newer
+        // camera frames cannot overwrite the buffer while Dispatchers.Default runs MediaPipe.
+        val inputBitmap = try {
+            val targetConfig = if (frameBitmap.config == Bitmap.Config.HARDWARE) {
+                Bitmap.Config.ARGB_8888
+            } else {
+                frameBitmap.config ?: Bitmap.Config.ARGB_8888
+            }
+            frameBitmap.copy(targetConfig, false)
+        } catch (_: Throwable) {
+            null
+        }
+        if (inputBitmap == null) {
+            isFaceMeshDetecting.set(false)
+            return
+        }
         val mirrorX = faceMeshMirrorX
         viewModelScope.launch(Dispatchers.Default) {
             try {
                 val mesh = traceSection("CameraX:MediaPipeFaceMesh468") {
-                    landmarker.detect(frameBitmap, timestampNs)
+                    landmarker.detect(inputBitmap, timestampNs)
                 }
                 _faceMeshState.value = mesh
                 if (mesh != null && isFaceMeshEnabled) {
@@ -148,6 +164,9 @@ class AnalysisViewModel @Inject constructor(
                     NativeVisionBridge.clearFaceMesh()
                 }
             } finally {
+                if (!inputBitmap.isRecycled) {
+                    inputBitmap.recycle()
+                }
                 isFaceMeshDetecting.set(false)
             }
         }
