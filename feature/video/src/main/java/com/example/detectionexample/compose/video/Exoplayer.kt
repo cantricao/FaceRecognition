@@ -4,11 +4,14 @@ import android.content.ComponentName
 import android.content.res.Configuration
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.AndroidExternalSurface
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.cast.MediaRouteButton
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
@@ -70,6 +75,9 @@ import com.example.detectionexample.compose.adaptive.FormFactorPreviews
 import com.example.detectionexample.core.ui.R
 import com.example.detectionexample.feature.video.playback.CarUtils
 import com.example.detectionexample.feature.video.playback.FacePlaybackService
+import com.example.detectionexample.feature.video.vulkan.VulkanVideoConfig
+import com.example.detectionexample.feature.video.vulkan.VulkanVideoProcessor
+import com.example.detectionexample.feature.video.vulkan.VulkanVideoStatus
 import com.example.detectionexample.ui.theme.DetectionExampleTheme
 import com.example.detectionexample.uistate.MediaState
 import com.example.detectionexample.uistate.RecordState
@@ -88,6 +96,7 @@ val sampleVideoUri: Uri = Uri.parse("asset:///face-demographics-walking-and-paus
  * - Uses Material3 Player composable (androidx.media3.ui.compose.material3.Player)
  * - Forces recomposition on playback location shifts using key(deviceInfo)
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoPlayer(
@@ -106,6 +115,7 @@ fun VideoPlayer(
     // Preserve media playback state across configuration changes
     var savedPositionMs by rememberSaveable { mutableLongStateOf(0L) }
     var savedPlayWhenReady by rememberSaveable { mutableStateOf(true) }
+    var isVulkanEffectEnabled by rememberSaveable { mutableStateOf(false) }
 
     // Connect to background FacePlaybackService via MediaController
     val activePlayer = rememberMediaController(
@@ -113,6 +123,33 @@ fun VideoPlayer(
         fallbackPlayer = videoViewModel.exoPlayer
     )
     val deviceInfo = rememberDeviceInfo(activePlayer)
+    val isRemote = deviceInfo?.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+    val useVulkanPlayer = isVulkanEffectEnabled && !isRemote
+
+    val vulkanProcessor = remember(context, useVulkanPlayer, videoViewModel.exoPlayer) {
+        if (useVulkanPlayer) VulkanVideoProcessor(context.applicationContext) else null
+    }
+    val vulkanStatus = vulkanProcessor?.status?.collectAsStateWithLifecycle()?.value
+
+    DisposableEffect(vulkanProcessor, videoViewModel.exoPlayer) {
+        val proc = vulkanProcessor ?: return@DisposableEffect onDispose {}
+        proc.attachToPlayer(videoViewModel.exoPlayer)
+        onDispose {
+            proc.close()
+        }
+    }
+
+    LaunchedEffect(useVulkanPlayer, activePlayer) {
+        if (useVulkanPlayer) {
+            if (activePlayer != null && activePlayer !== videoViewModel.exoPlayer) {
+                activePlayer.pause()
+            }
+            if (savedPositionMs > 0L) {
+                videoViewModel.exoPlayer.seekTo(savedPositionMs)
+            }
+            videoViewModel.exoPlayer.playWhenReady = savedPlayWhenReady
+        }
+    }
 
     LaunchedEffect(videoViewModel.videoState) {
         videoViewModel.videoState.collect { videoState ->
@@ -135,8 +172,8 @@ fun VideoPlayer(
         }
     }
 
-    DisposableEffect(lifecycleOwner, activePlayer) {
-        val player = activePlayer ?: videoViewModel.exoPlayer
+    DisposableEffect(lifecycleOwner, activePlayer, useVulkanPlayer) {
+        val player = if (useVulkanPlayer) videoViewModel.exoPlayer else (activePlayer ?: videoViewModel.exoPlayer)
         val playerListener = object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 savedPlayWhenReady = playWhenReady
@@ -181,8 +218,8 @@ fun VideoPlayer(
         }
     }
 
-    LaunchedEffect(activePlayer) {
-        val player = activePlayer ?: videoViewModel.exoPlayer
+    LaunchedEffect(activePlayer, useVulkanPlayer) {
+        val player = if (useVulkanPlayer) videoViewModel.exoPlayer else (activePlayer ?: videoViewModel.exoPlayer)
         while (true) {
             if (player.isPlaying) {
                 savedPositionMs = player.currentPosition
@@ -207,6 +244,7 @@ fun VideoPlayer(
 
     // Key constraint on DeviceInfo forces full recomposition when playback location shifts between local and Cast
     activePlayer?.let { player ->
+        val controlPlayer = if (useVulkanPlayer) videoViewModel.exoPlayer else player
         key(deviceInfo) {
             Box(
                 modifier = modifier
@@ -217,7 +255,7 @@ fun VideoPlayer(
                         if (event.type == KeyEventType.KeyDown) {
                             when (event.key) {
                                 Key.Spacebar -> {
-                                    if (player.isPlaying) player.pause() else player.play()
+                                    if (controlPlayer.isPlaying) controlPlayer.pause() else controlPlayer.play()
                                     true
                                 }
                                 Key.R -> {
@@ -260,17 +298,15 @@ fun VideoPlayer(
 
                 if (isLandscapeOrTablet) {
                     Row(modifier = Modifier.fillMaxSize()) {
-                        Box(
+                        VideoViewport(
+                            player = player,
+                            localExoPlayer = videoViewModel.exoPlayer,
+                            vulkanProcessor = vulkanProcessor,
+                            vulkanStatus = vulkanStatus,
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxHeight(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Material3Player(
-                                player = player,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+                                .fillMaxHeight()
+                        )
                         Column(
                             modifier = Modifier
                                 .weight(0.35f)
@@ -284,23 +320,23 @@ fun VideoPlayer(
                             CastAndPlaybackControls(
                                 videoViewModel = videoViewModel,
                                 videoRecordEvent = videoRecordEvent,
-                                deviceInfo = deviceInfo
+                                deviceInfo = deviceInfo,
+                                isVulkanEffectEnabled = isVulkanEffectEnabled,
+                                onToggleVulkanEffect = { isVulkanEffectEnabled = !isVulkanEffectEnabled }
                             )
                         }
                     }
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        Box(
+                        VideoViewport(
+                            player = player,
+                            localExoPlayer = videoViewModel.exoPlayer,
+                            vulkanProcessor = vulkanProcessor,
+                            vulkanStatus = vulkanStatus,
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Material3Player(
-                                player = player,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
+                                .fillMaxWidth()
+                        )
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -312,12 +348,77 @@ fun VideoPlayer(
                             CastAndPlaybackControls(
                                 videoViewModel = videoViewModel,
                                 videoRecordEvent = videoRecordEvent,
-                                deviceInfo = deviceInfo
+                                deviceInfo = deviceInfo,
+                                isVulkanEffectEnabled = isVulkanEffectEnabled,
+                                onToggleVulkanEffect = { isVulkanEffectEnabled = !isVulkanEffectEnabled }
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun VideoViewport(
+    player: Player,
+    localExoPlayer: Player,
+    vulkanProcessor: VulkanVideoProcessor?,
+    vulkanStatus: VulkanVideoStatus?,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        if (vulkanProcessor != null) {
+            val status = vulkanStatus ?: VulkanVideoStatus()
+            val aspectRatio = VulkanVideoConfig.resolveVideoAspectRatio(
+                width = status.videoWidth,
+                height = status.videoHeight,
+                rotationDegrees = status.rotationDegrees
+            )
+            AndroidExternalSurface(
+                modifier = Modifier
+                    .aspectRatio(aspectRatio)
+                    .clickable {
+                        if (localExoPlayer.isPlaying) localExoPlayer.pause() else localExoPlayer.play()
+                    }
+            ) {
+                onSurface { surface, _, _ ->
+                    vulkanProcessor.onOutputSurfaceAvailable(surface)
+                    surface.onDestroyed {
+                        vulkanProcessor.onOutputSurfaceDestroyed(surface)
+                    }
+                }
+            }
+            val badgeText = when {
+                !status.vulkanReady -> "Vulkan AI • ${status.delegationSummary}"
+                status.detectorLoaded -> "Vulkan AI • ${status.detectedFaceCount} face(s)"
+                else -> "Vulkan AI • tone-map only"
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        } else {
+            Material3Player(
+                player = player,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 }
@@ -330,7 +431,9 @@ fun VideoPlayer(
 private fun CastAndPlaybackControls(
     videoViewModel: VideoViewModel,
     videoRecordEvent: androidx.compose.runtime.State<RecordState>,
-    deviceInfo: DeviceInfo?
+    deviceInfo: DeviceInfo?,
+    isVulkanEffectEnabled: Boolean,
+    onToggleVulkanEffect: () -> Unit
 ) {
     val isRemote = deviceInfo?.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
 
@@ -346,6 +449,16 @@ private fun CastAndPlaybackControls(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
+
+    FilterChip(
+        selected = isVulkanEffectEnabled && !isRemote,
+        onClick = onToggleVulkanEffect,
+        enabled = !isRemote,
+        label = {
+            Text(if (isRemote) "Vulkan AI (Local only)" else "Vulkan AI Effect")
+        },
+        modifier = Modifier.padding(bottom = 8.dp)
+    )
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
