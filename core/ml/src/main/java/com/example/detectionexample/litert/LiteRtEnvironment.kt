@@ -171,24 +171,28 @@ object LiteRtEnvironment {
             }
 
             if (initializedEnvironment == null) {
-                val envOptions = buildMap {
-                    if (libDir.isNotEmpty()) {
-                        put(Environment.Option.CompilerPluginLibraryDir, libDir)
-                        put(Environment.Option.DispatchLibraryDir, libDir)
-                    }
-                }
                 initializedEnvironment = runCatching {
+                    val envOptions = buildMap {
+                        if (libDir.isNotEmpty()) {
+                            put(Environment.Option.CompilerPluginLibraryDir, libDir)
+                            put(Environment.Option.DispatchLibraryDir, libDir)
+                        }
+                    }
                     Environment.create(appContext, envOptions, /* enableCompilerCache = */ true)
                 }.recoverCatching { e ->
+                    if (e is LinkageError) throw e
                     Log.w(
                         TAG,
                         "LiteRT NPU env init failed, falling back to default context env: ${e.message}"
                     )
                     Environment.create(appContext)
-                }.getOrElse { e ->
+                }.recoverCatching { e ->
+                    if (e is LinkageError) throw e
                     Log.w(TAG, "LiteRT context env init failed, falling back to bare env: ${e.message}")
                     Environment.create()
-                }
+                }.onFailure { e ->
+                    Log.w(TAG, "LiteRT Environment unavailable (expected on host JVM/Robolectric): ${e.message}")
+                }.getOrNull()
             }
 
             isInitialized = true
