@@ -43,6 +43,8 @@ set(GENERATED_SHADER_HEADERS "")
 compile_comp_shader(camera_yuv_to_rgba kCameraYuvToRgbaSpv)
 compile_comp_shader(preprocess_litert_blob kPreprocessLitertBlobSpv)
 compile_comp_shader(camera_effect_tonemap_overlay kCameraEffectTonemapOverlaySpv)
+compile_comp_shader(tracking_luma_downsample kTrackingLumaDownsampleSpv)
+compile_comp_shader(tracking_lk_ncc kTrackingLkNccSpv)
 
 add_custom_target(vulkan_shaders DEPENDS ${GENERATED_SHADER_HEADERS})
 
@@ -98,6 +100,7 @@ add_subdirectory(
 add_library(vulkan_vision_jni SHARED
     VulkanContext.cpp
     VulkanOverlayState.cpp
+    VulkanComputeTracker.cpp
     AhwbPipelineBuffers.cpp
     LiteRtAhwbEngine.cpp
     OpenCvAhwbDetector.cpp

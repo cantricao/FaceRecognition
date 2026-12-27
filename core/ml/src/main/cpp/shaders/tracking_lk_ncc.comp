@@ -1,0 +1,475 @@
+#version 450
+#pragma shader_stage(compute)
+
+// One workgroup (16 threads = 4x4 keypoint grid) per tracked face (up to 32 faces).
+layout(local_size_x = 16, local_size_y = 1, local_size_z = 1) in;
+
+const uint MAX_TRACKS = 32u;
+const uint MAX_LANDMARKS = 10u;
+const int FLOW_WINDOW_RADIUS = 3;   // 7x7 Lucas-Kanade window
+const int FLOW_ITERATIONS = 3;
+const int THUMB_SIZE = 11;          // 11x11 NCC appearance validation patch
+const int THUMB_AREA = 121;
+const float MIN_DET = 1e-4;
+const float ABORT_THRESH_SQ = 0.03 * 0.03;
+const float MAX_FB_ERROR_PX = 1.5;
+const float MIN_CORRELATION = 0.40;
+
+struct GpuDetection {
+    vec4 rectNorm;                 // left, top, right, bottom in [0, 1]
+    vec4 color;                    // rgba in [0, 1]
+    vec4 params;                   // confidence, strokeWidthPx, cornerRadiusPx, landmarkCount
+    vec2 landmarks[MAX_LANDMARKS]; // normalized [0, 1]
+};
+
+struct GpuTrackState {
+    vec4 rectNorm;                 // left, top, right, bottom in [0, 1]
+    vec4 color;
+    vec4 params;                   // confidence, strokeWidthPx, cornerRadiusPx, landmarkCount
+    vec4 meta;                     // correlation, alive (1/0), validKeypoints, pad
+    vec2 landmarks[MAX_LANDMARKS]; // normalized [0, 1]
+    float templateThumb[THUMB_AREA];
+};
+
+layout(binding = 0) uniform sampler2D uPrevL0;
+layout(binding = 1) uniform sampler2D uPrevL1;
+layout(binding = 2) uniform sampler2D uPrevL2;
+layout(binding = 3) uniform sampler2D uCurrL0;
+layout(binding = 4) uniform sampler2D uCurrL1;
+layout(binding = 5) uniform sampler2D uCurrL2;
+
+layout(std430, binding = 6) buffer TrackStateSsbo {
+    uint count;
+    uint mode;     // 0 = seed templateThumb from currL0 + copy to overlay, 1 = LK+NCC track
+    uint activeOutCount;
+    uint pad;
+    GpuTrackState tracks[MAX_TRACKS];
+} uTracks;
+
+// Identical std430 layout to camera_effect_tonemap_overlay.comp binding 2 (GPU-to-GPU direct overlay)
+layout(std430, binding = 7) writeonly buffer OverlaySsbo {
+    uint count;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+    GpuDetection boxes[MAX_TRACKS];
+} uOverlay;
+
+layout(push_constant) uniform PushConstants {
+    int l0W;
+    int l0H;
+    int l1W;
+    int l1H;
+    int l2W;
+    int l2H;
+    int levelCount;
+    int pad;
+} pc;
+
+shared float sPrevX[16];
+shared float sPrevY[16];
+shared float sDx[16];
+shared float sDy[16];
+shared uint sValid[16];
+
+shared float sThumb[THUMB_AREA];
+shared float sPartialSum[16];
+shared float sPartialSq[16];
+shared float sPartialDot[16];
+shared vec4 sUpdatedRect;
+shared float sMedDxNorm;
+shared float sMedDyNorm;
+shared float sScaleRatio;
+shared uint sValidCount;
+shared uint sTrackAlive;
+
+float sampleLumaBilinear(int level, bool useCurr, vec2 pos) {
+    ivec2 sz = (level == 0) ? ivec2(pc.l0W, pc.l0H)
+             : (level == 1) ? ivec2(pc.l1W, pc.l1H)
+                            : ivec2(pc.l2W, pc.l2H);
+    vec2 c = clamp(pos, vec2(0.0), vec2(float(sz.x - 1), float(sz.y - 1)));
+    ivec2 p0 = ivec2(floor(c));
+    ivec2 p1 = min(p0 + ivec2(1, 1), sz - ivec2(1));
+    vec2 f = c - vec2(p0);
+
+    float v00, v10, v01, v11;
+    if (!useCurr) {
+        if (level == 0) {
+            v00 = texelFetch(uPrevL0, p0, 0).r;
+            v10 = texelFetch(uPrevL0, ivec2(p1.x, p0.y), 0).r;
+            v01 = texelFetch(uPrevL0, ivec2(p0.x, p1.y), 0).r;
+            v11 = texelFetch(uPrevL0, p1, 0).r;
+        } else if (level == 1) {
+            v00 = texelFetch(uPrevL1, p0, 0).r;
+            v10 = texelFetch(uPrevL1, ivec2(p1.x, p0.y), 0).r;
+            v01 = texelFetch(uPrevL1, ivec2(p0.x, p1.y), 0).r;
+            v11 = texelFetch(uPrevL1, p1, 0).r;
+        } else {
+            v00 = texelFetch(uPrevL2, p0, 0).r;
+            v10 = texelFetch(uPrevL2, ivec2(p1.x, p0.y), 0).r;
+            v01 = texelFetch(uPrevL2, ivec2(p0.x, p1.y), 0).r;
+            v11 = texelFetch(uPrevL2, p1, 0).r;
+        }
+    } else {
+        if (level == 0) {
+            v00 = texelFetch(uCurrL0, p0, 0).r;
+            v10 = texelFetch(uCurrL0, ivec2(p1.x, p0.y), 0).r;
+            v01 = texelFetch(uCurrL0, ivec2(p0.x, p1.y), 0).r;
+            v11 = texelFetch(uCurrL0, p1, 0).r;
+        } else if (level == 1) {
+            v00 = texelFetch(uCurrL1, p0, 0).r;
+            v10 = texelFetch(uCurrL1, ivec2(p1.x, p0.y), 0).r;
+            v01 = texelFetch(uCurrL1, ivec2(p0.x, p1.y), 0).r;
+            v11 = texelFetch(uCurrL1, p1, 0).r;
+        } else {
+            v00 = texelFetch(uCurrL2, p0, 0).r;
+            v10 = texelFetch(uCurrL2, ivec2(p1.x, p0.y), 0).r;
+            v01 = texelFetch(uCurrL2, ivec2(p0.x, p1.y), 0).r;
+            v11 = texelFetch(uCurrL2, p1, 0).r;
+        }
+    }
+    return mix(mix(v00, v10, f.x), mix(v01, v11, f.x), f.y);
+}
+
+bool solveLkSingleLevel(int level, bool swapIJ, vec2 p, inout vec2 g) {
+    ivec2 sz = (level == 0) ? ivec2(pc.l0W, pc.l0H)
+             : (level == 1) ? ivec2(pc.l1W, pc.l1H)
+                            : ivec2(pc.l2W, pc.l2H);
+    if (p.x < 1.0 || p.y < 1.0 || p.x >= float(sz.x - 2) || p.y >= float(sz.y - 2)) {
+        return false;
+    }
+
+    bool srcIsCurr = swapIJ;
+    bool dstIsCurr = !swapIJ;
+
+    float sumI = 0.0;
+    float sumI2 = 0.0;
+    float sxx = 0.0, sxy = 0.0, syy = 0.0;
+    const float invArea = 1.0 / 49.0;
+
+    for (int wy = -FLOW_WINDOW_RADIUS; wy <= FLOW_WINDOW_RADIUS; ++wy) {
+        for (int wx = -FLOW_WINDOW_RADIUS; wx <= FLOW_WINDOW_RADIUS; ++wx) {
+            vec2 sp = p + vec2(float(wx), float(wy));
+            float valI = sampleLumaBilinear(level, srcIsCurr, sp);
+            float ix = 0.5 * (sampleLumaBilinear(level, srcIsCurr, sp + vec2(1.0, 0.0)) -
+                              sampleLumaBilinear(level, srcIsCurr, sp - vec2(1.0, 0.0)));
+            float iy = 0.5 * (sampleLumaBilinear(level, srcIsCurr, sp + vec2(0.0, 1.0)) -
+                              sampleLumaBilinear(level, srcIsCurr, sp - vec2(0.0, 1.0)));
+            sumI += valI;
+            sumI2 += valI * valI;
+            sxx += ix * ix;
+            sxy += ix * iy;
+            syy += iy * iy;
+        }
+    }
+
+    float det = sxx * syy - sxy * sxy;
+    if (abs(det) < MIN_DET) return false;
+    float meanI = sumI * invArea;
+    float varI = max(0.0, sumI2 * invArea - meanI * meanI);
+    float stdI = sqrt(varI);
+    if (stdI < 1.0) return false;
+
+    float invDet = 1.0 / det;
+    float invG0 = syy * invDet;
+    float invG1 = -sxy * invDet;
+    float invG3 = sxx * invDet;
+
+    for (int it = 0; it < FLOW_ITERATIONS; ++it) {
+        vec2 dp = p + g;
+        if (dp.x < 1.0 || dp.y < 1.0 || dp.x >= float(sz.x - 2) || dp.y >= float(sz.y - 2)) {
+            return false;
+        }
+
+        float sumJ = 0.0;
+        float sumJ2 = 0.0;
+        for (int wy = -FLOW_WINDOW_RADIUS; wy <= FLOW_WINDOW_RADIUS; ++wy) {
+            for (int wx = -FLOW_WINDOW_RADIUS; wx <= FLOW_WINDOW_RADIUS; ++wx) {
+                float valJ = sampleLumaBilinear(level, dstIsCurr, dp + vec2(float(wx), float(wy)));
+                sumJ += valJ;
+                sumJ2 += valJ * valJ;
+            }
+        }
+        float meanJ = sumJ * invArea;
+        float stdJ = sqrt(max(0.0, sumJ2 * invArea - meanJ * meanJ));
+        float ratio = (stdJ > 1e-4) ? (stdI / stdJ) : 1.0;
+
+        float bx = 0.0;
+        float by = 0.0;
+        for (int wy = -FLOW_WINDOW_RADIUS; wy <= FLOW_WINDOW_RADIUS; ++wy) {
+            for (int wx = -FLOW_WINDOW_RADIUS; wx <= FLOW_WINDOW_RADIUS; ++wx) {
+                vec2 sp = p + vec2(float(wx), float(wy));
+                vec2 tp = dp + vec2(float(wx), float(wy));
+                float valI = sampleLumaBilinear(level, srcIsCurr, sp);
+                float valJ = sampleLumaBilinear(level, dstIsCurr, tp);
+                float ix = 0.5 * (sampleLumaBilinear(level, srcIsCurr, sp + vec2(1.0, 0.0)) -
+                                  sampleLumaBilinear(level, srcIsCurr, sp - vec2(1.0, 0.0)));
+                float iy = 0.5 * (sampleLumaBilinear(level, srcIsCurr, sp + vec2(0.0, 1.0)) -
+                                  sampleLumaBilinear(level, srcIsCurr, sp - vec2(0.0, 1.0)));
+                float dI = (valI - meanI) - (valJ - meanJ) * ratio;
+                bx += dI * ix;
+                by += dI * iy;
+            }
+        }
+
+        float nx = invG0 * bx + invG1 * by;
+        float ny = invG1 * bx + invG3 * by;
+        if (isnan(nx) || isnan(ny) || isinf(nx) || isinf(ny)) return false;
+        g += vec2(nx, ny);
+        if (nx * nx + ny * ny < ABORT_THRESH_SQ) break;
+    }
+    return true;
+}
+
+float findMedian(inout float vals[16], int n) {
+    // Simple insertion sort on tiny <= 16 element array in thread 0 registers
+    for (int i = 1; i < n; ++i) {
+        float key = vals[i];
+        int j = i - 1;
+        while (j >= 0 && vals[j] > key) {
+            vals[j + 1] = vals[j];
+            --j;
+        }
+        vals[j + 1] = key;
+    }
+    if ((n & 1) == 1) return vals[n / 2];
+    return 0.5 * (vals[n / 2 - 1] + vals[n / 2]);
+}
+
+void writeOverlayEntry(uint faceIdx, vec4 rectNorm, vec4 color, vec4 params, uint alive) {
+    uOverlay.boxes[faceIdx].rectNorm = rectNorm;
+    uOverlay.boxes[faceIdx].color = (alive != 0u) ? color : vec4(0.0);
+    uOverlay.boxes[faceIdx].params = (alive != 0u) ? params : vec4(0.0);
+    uint lmCount = uint(clamp(params.w, 0.0, float(MAX_LANDMARKS)));
+    for (uint k = 0u; k < MAX_LANDMARKS; ++k) {
+        uOverlay.boxes[faceIdx].landmarks[k] =
+            (k < lmCount && alive != 0u) ? uTracks.tracks[faceIdx].landmarks[k] : vec2(0.0);
+    }
+}
+
+void main() {
+    uint faceIdx = gl_WorkGroupID.x;
+    uint tid = gl_LocalInvocationID.x;
+    if (faceIdx >= uTracks.count || faceIdx >= MAX_TRACKS) {
+        return;
+    }
+
+    vec2 l0Size = vec2(float(pc.l0W), float(pc.l0H));
+    if (tid == 0u && faceIdx == 0u) {
+        uOverlay.count = min(uTracks.count, MAX_TRACKS);
+        uOverlay.pad0 = 0u;
+        uOverlay.pad1 = 0u;
+        uOverlay.pad2 = 0u;
+    }
+
+    // Mode 0: SEED normalized 11x11 appearance template directly on GPU & populate overlay SSBO
+    if (uTracks.mode == 0u) {
+        vec4 r = uTracks.tracks[faceIdx].rectNorm;
+        vec2 boxSize = max(vec2(1.0), (r.zw - r.xy) * l0Size);
+        vec2 boxOrigin = r.xy * l0Size;
+
+        float lSum = 0.0;
+        float lSq = 0.0;
+        for (int i = int(tid); i < THUMB_AREA; i += 16) {
+            int tx = i % THUMB_SIZE;
+            int ty = i / THUMB_SIZE;
+            vec2 sp = boxOrigin + ((vec2(float(tx), float(ty)) + 0.5) / float(THUMB_SIZE)) * boxSize;
+            float v = sampleLumaBilinear(0, true, sp);
+            sThumb[i] = v;
+            lSum += v;
+            lSq += v * v;
+        }
+        sPartialSum[tid] = lSum;
+        sPartialSq[tid] = lSq;
+        barrier();
+
+        float totalSum = 0.0;
+        float totalSq = 0.0;
+        for (int k = 0; k < 16; ++k) {
+            totalSum += sPartialSum[k];
+            totalSq += sPartialSq[k];
+        }
+        float mean = totalSum / float(THUMB_AREA);
+        float stdDev = sqrt(max(0.0, totalSq / float(THUMB_AREA) - mean * mean));
+        float invStd = (stdDev > 1e-4) ? (1.0 / stdDev) : 0.0;
+
+        for (int i = int(tid); i < THUMB_AREA; i += 16) {
+            uTracks.tracks[faceIdx].templateThumb[i] = (sThumb[i] - mean) * invStd;
+        }
+        if (tid == 0u) {
+            uTracks.tracks[faceIdx].meta = vec4(1.0, 1.0, 16.0, 0.0);
+            writeOverlayEntry(faceIdx, r, uTracks.tracks[faceIdx].color, uTracks.tracks[faceIdx].params, 1u);
+        }
+        return;
+    }
+
+    // Mode 1: TRACK via parallel pyramidal Lucas-Kanade + forward-backward check + NCC validation
+    vec4 prevRect = uTracks.tracks[faceIdx].rectNorm;
+    uint wasAlive = (uTracks.tracks[faceIdx].meta.y > 0.5) ? 1u : 0u;
+    if (wasAlive == 0u) {
+        if (tid == 0u) {
+            writeOverlayEntry(faceIdx, prevRect, uTracks.tracks[faceIdx].color, uTracks.tracks[faceIdx].params, 0u);
+        }
+        return;
+    }
+
+    int gx = int(tid & 3u);
+    int gy = int(tid >> 2u);
+    vec2 frac = (vec2(float(gx), float(gy)) + 0.5) * 0.25;
+    vec2 boxMinPx = prevRect.xy * l0Size;
+    vec2 boxSizePx = max(vec2(1.0), (prevRect.zw - prevRect.xy) * l0Size);
+    vec2 kp = clamp(boxMinPx + boxSizePx * (vec2(0.15) + vec2(0.70) * frac),
+                    vec2(1.0), l0Size - vec2(2.0));
+
+    vec2 g = vec2(0.0);
+    bool ok = (boxSizePx.x >= 4.0 && boxSizePx.y >= 4.0);
+    int maxLvl = max(0, min(2, pc.levelCount - 1));
+    for (int lvl = maxLvl; lvl >= 0 && ok; --lvl) {
+        float scale = float(1 << lvl);
+        if (lvl < maxLvl) g *= 2.0;
+        ok = solveLkSingleLevel(lvl, false, kp / scale, g);
+    }
+
+    vec2 dstKp = kp + g;
+    if (ok) {
+        vec2 bg = -g;
+        int fbMaxLvl = min(1, maxLvl);
+        for (int lvl = fbMaxLvl; lvl >= 0 && ok; --lvl) {
+            float scale = float(1 << lvl);
+            ok = solveLkSingleLevel(lvl, true, dstKp / scale, bg);
+            if (lvl > 0) bg *= 2.0;
+        }
+        if (ok && length((dstKp + bg) - kp) > MAX_FB_ERROR_PX) {
+            ok = false;
+        }
+    }
+
+    sPrevX[tid] = kp.x;
+    sPrevY[tid] = kp.y;
+    sDx[tid] = g.x;
+    sDy[tid] = g.y;
+    sValid[tid] = ok ? 1u : 0u;
+    barrier();
+
+    if (tid == 0u) {
+        float dxs[16];
+        float dys[16];
+        float pxs[16];
+        float pys[16];
+        float nxs[16];
+        float nys[16];
+        int n = 0;
+        for (int i = 0; i < 16; ++i) {
+            if (sValid[i] != 0u) {
+                dxs[n] = sDx[i];
+                dys[n] = sDy[i];
+                pxs[n] = sPrevX[i];
+                pys[n] = sPrevY[i];
+                nxs[n] = sPrevX[i] + sDx[i];
+                nys[n] = sPrevY[i] + sDy[i];
+                ++n;
+            }
+        }
+        sValidCount = uint(n);
+        if (n < 3) {
+            sTrackAlive = 0u;
+            sUpdatedRect = prevRect;
+        } else {
+            float medDx = findMedian(dxs, n);
+            float medDy = findMedian(dys, n);
+
+            float cx0 = 0.0, cy0 = 0.0, cx1 = 0.0, cy1 = 0.0;
+            for (int i = 0; i < n; ++i) {
+                cx0 += pxs[i]; cy0 += pys[i];
+                cx1 += nxs[i]; cy1 += nys[i];
+            }
+            float invN = 1.0 / float(n);
+            cx0 *= invN; cy0 *= invN; cx1 *= invN; cy1 *= invN;
+
+            float ratios[16];
+            int rn = 0;
+            for (int i = 0; i < n; ++i) {
+                float d0 = length(vec2(pxs[i] - cx0, pys[i] - cy0));
+                float d1 = length(vec2(nxs[i] - cx1, nys[i] - cy1));
+                if (d0 > 2.0 && d1 > 1.0) {
+                    ratios[rn++] = clamp(d1 / d0, 0.80, 1.25);
+                }
+            }
+            float scaleRatio = (rn >= 3) ? findMedian(ratios, rn) : 1.0;
+
+            sMedDxNorm = medDx / l0Size.x;
+            sMedDyNorm = medDy / l0Size.y;
+            sScaleRatio = scaleRatio;
+
+            vec2 oldSize = prevRect.zw - prevRect.xy;
+            vec2 newCenter = 0.5 * (prevRect.xy + prevRect.zw) + vec2(sMedDxNorm, sMedDyNorm);
+            vec2 newHalf = 0.5 * oldSize * scaleRatio;
+            vec2 nMin = clamp(newCenter - newHalf, vec2(0.0), vec2(0.999));
+            vec2 nMax = clamp(newCenter + newHalf, nMin + vec2(0.001), vec2(1.0));
+            sUpdatedRect = vec4(nMin, nMax);
+            sTrackAlive = 1u;
+        }
+    }
+    barrier();
+
+    if (sTrackAlive == 0u) {
+        if (tid == 0u) {
+            uTracks.tracks[faceIdx].meta = vec4(0.0, 0.0, float(sValidCount), 0.0);
+            writeOverlayEntry(faceIdx, prevRect, uTracks.tracks[faceIdx].color, uTracks.tracks[faceIdx].params, 0u);
+        }
+        return;
+    }
+
+    // Cooperative 11x11 NCC appearance validation on currL0 directly in VRAM
+    vec4 ur = sUpdatedRect;
+    vec2 uBoxSize = max(vec2(1.0), (ur.zw - ur.xy) * l0Size);
+    vec2 uBoxOrigin = ur.xy * l0Size;
+    float lSum = 0.0;
+    float lSq = 0.0;
+    for (int i = int(tid); i < THUMB_AREA; i += 16) {
+        int tx = i % THUMB_SIZE;
+        int ty = i / THUMB_SIZE;
+        vec2 sp = uBoxOrigin + ((vec2(float(tx), float(ty)) + 0.5) / float(THUMB_SIZE)) * uBoxSize;
+        float v = sampleLumaBilinear(0, true, sp);
+        sThumb[i] = v;
+        lSum += v;
+        lSq += v * v;
+    }
+    sPartialSum[tid] = lSum;
+    sPartialSq[tid] = lSq;
+    barrier();
+
+    float totalSum = 0.0;
+    float totalSq = 0.0;
+    for (int k = 0; k < 16; ++k) {
+        totalSum += sPartialSum[k];
+        totalSq += sPartialSq[k];
+    }
+    float mean = totalSum / float(THUMB_AREA);
+    float stdDev = sqrt(max(0.0, totalSq / float(THUMB_AREA) - mean * mean));
+    float invStd = (stdDev > 1e-4) ? (1.0 / stdDev) : 0.0;
+
+    float lDot = 0.0;
+    for (int i = int(tid); i < THUMB_AREA; i += 16) {
+        float nv = (sThumb[i] - mean) * invStd;
+        lDot += nv * uTracks.tracks[faceIdx].templateThumb[i];
+    }
+    sPartialDot[tid] = lDot;
+    barrier();
+
+    if (tid == 0u) {
+        float dotSum = 0.0;
+        for (int k = 0; k < 16; ++k) dotSum += sPartialDot[k];
+        float corr = clamp(dotSum / float(THUMB_AREA), -1.0, 1.0);
+        uint alive = (corr >= MIN_CORRELATION) ? 1u : 0u;
+
+        uTracks.tracks[faceIdx].rectNorm = ur;
+        uint lmCount = uint(clamp(uTracks.tracks[faceIdx].params.w, 0.0, float(MAX_LANDMARKS)));
+        for (uint k = 0u; k < lmCount; ++k) {
+            vec2 lm = uTracks.tracks[faceIdx].landmarks[k] + vec2(sMedDxNorm, sMedDyNorm);
+            uTracks.tracks[faceIdx].landmarks[k] = clamp(lm, vec2(0.0), vec2(1.0));
+        }
+        uTracks.tracks[faceIdx].meta = vec4(corr, float(alive), float(sValidCount), 0.0);
+        writeOverlayEntry(faceIdx, ur, uTracks.tracks[faceIdx].color, uTracks.tracks[faceIdx].params, alive);
+    }
+}

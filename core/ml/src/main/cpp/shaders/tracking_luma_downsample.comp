@@ -1,0 +1,44 @@
+#version 450
+#pragma shader_stage(compute)
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0) uniform sampler2D uSrcTex;
+layout(binding = 1, r32f) uniform writeonly image2D uDstLuma;
+
+layout(push_constant) uniform PushConstants {
+    uint dstW;
+    uint dstH;
+    uint isRgbaInput;  // 1: external camera RGBA8 AHardwareBuffer, 0: previous R32F pyramid level
+    uint pad;
+} pc;
+
+void main() {
+    uint gx = gl_GlobalInvocationID.x;
+    uint gy = gl_GlobalInvocationID.y;
+    if (gx >= pc.dstW || gy >= pc.dstH) {
+        return;
+    }
+
+    vec2 uv = (vec2(gx, gy) + 0.5) / vec2(float(pc.dstW), float(pc.dstH));
+    vec4 s = texture(uSrcTex, clamp(uv, vec2(0.0), vec2(1.0)));
+
+    float luma;
+    if (pc.isRgbaInput != 0u) {
+        // BT.601 luma in [0..255] read directly from camera AHardwareBuffer on GPU (zero CPU lock)
+        luma = dot(s.rgb, vec3(0.299, 0.587, 0.114)) * 255.0;
+    } else {
+        // Average 2x2 texels when downsampling previous R32F pyramid level
+        ivec2 srcSize = textureSize(uSrcTex, 0);
+        ivec2 p0 = min(ivec2(gx * 2u, gy * 2u), srcSize - ivec2(1));
+        ivec2 p1 = min(p0 + ivec2(1, 0), srcSize - ivec2(1));
+        ivec2 p2 = min(p0 + ivec2(0, 1), srcSize - ivec2(1));
+        ivec2 p3 = min(p0 + ivec2(1, 1), srcSize - ivec2(1));
+        luma = 0.25 * (texelFetch(uSrcTex, p0, 0).r +
+                       texelFetch(uSrcTex, p1, 0).r +
+                       texelFetch(uSrcTex, p2, 0).r +
+                       texelFetch(uSrcTex, p3, 0).r);
+    }
+
+    imageStore(uDstLuma, ivec2(gx, gy), vec4(luma, 0.0, 0.0, 0.0));
+}

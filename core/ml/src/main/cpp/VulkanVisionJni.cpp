@@ -10,6 +10,7 @@
 #include "OpenCvAhwbDetector.h"
 #include "PostProcessor.h"
 #include "VulkanCameraRenderer.h"
+#include "VulkanComputeTracker.h"
 #include "VulkanContext.h"
 #include "VulkanOverlayState.h"
 #include "tracking/CpuSimdObjectTracker.h"
@@ -51,6 +52,10 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeInitVulkan(
     JNIEnv* /*env*/, jobject /*thiz*/) {
     const bool ok = VulkanContext::instance().initialize() &&
                     AhwbPipelineBuffers::instance().initialize();
+    if (ok) {
+        // Optional zero-lock GPU optical-flow tracker; falls back to CPU SIMD if unsupported.
+        (void)VulkanComputeTracker::instance().initialize();
+    }
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -63,6 +68,7 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeIsVulkanReady(
 JNIEXPORT void JNICALL
 Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeShutdownVulkan(
     JNIEnv* /*env*/, jobject /*thiz*/) {
+    VulkanComputeTracker::instance().shutdown();
     AhwbPipelineBuffers::instance().shutdown();
     VulkanContext::instance().shutdown();
 }
@@ -449,6 +455,7 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeDestroyCpuTrac
 JNIEXPORT void JNICALL
 Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeResetCpuTracker(
     JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    VulkanComputeTracker::instance().reset();
     auto* tracker = reinterpret_cast<simd_tracking::CpuSimdObjectTracker*>(handle);
     if (tracker) tracker->reset();
 }
@@ -457,10 +464,14 @@ JNIEXPORT void JNICALL
 Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeSetTrackerDetectionsAhwb(
     JNIEnv* env, jobject /*thiz*/, jlong handle, jobject rgbaHb,
     jfloatArray packedDetections, jlong timestampNs) {
-    auto* tracker = reinterpret_cast<simd_tracking::CpuSimdObjectTracker*>(handle);
-    if (!tracker || !rgbaHb || !packedDetections) return;
+    if (!rgbaHb || !packedDetections) return;
     AHardwareBuffer* rgba = AHardwareBuffer_fromHardwareBuffer(env, rgbaHb);
     if (!rgba) return;
+
+    AHardwareBuffer_Desc desc{};
+    AHardwareBuffer_describe(rgba, &desc);
+    const float imgW = static_cast<float>(std::max(1u, desc.width));
+    const float imgH = static_cast<float>(std::max(1u, desc.height));
 
     constexpr int kStride = 19;
     const jsize len = env->GetArrayLength(packedDetections);
@@ -469,6 +480,46 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeSetTrackerDete
     if (count > 0) {
         env->GetFloatArrayRegion(packedDetections, 0, count * kStride, raw.data());
     }
+
+    // Prefer zero-AHardwareBuffer_lock Vulkan 1.3 compute tracker (GPU-to-GPU overlay SSBO)
+    if (VulkanComputeTracker::instance().isReady()) {
+        std::vector<GpuDetection> gpuBoxes;
+        gpuBoxes.reserve(static_cast<size_t>(count));
+        const OverlaySsboData prevOverlay = VulkanOverlayState::instance().snapshot();
+        for (int i = 0; i < count; ++i) {
+            const float* p = raw.data() + i * kStride;
+            GpuDetection g{};
+            g.rectNorm[0] = std::clamp(p[0] / imgW, 0.0f, 1.0f);
+            g.rectNorm[1] = std::clamp(p[1] / imgH, 0.0f, 1.0f);
+            g.rectNorm[2] = std::clamp(p[2] / imgW, 0.0f, 1.0f);
+            g.rectNorm[3] = std::clamp(p[3] / imgH, 0.0f, 1.0f);
+            if (static_cast<uint32_t>(i) < prevOverlay.count && prevOverlay.boxes[i].color[3] > 0.0f) {
+                std::memcpy(g.color, prevOverlay.boxes[i].color, sizeof(g.color));
+            } else {
+                g.color[0] = 0.0f;
+                g.color[1] = 0.90f;
+                g.color[2] = 0.65f;
+                g.color[3] = 0.95f;
+            }
+            const int lmCount = std::max(0, std::min(6, static_cast<int>(p[6])));
+            g.params[0] = p[4];
+            g.params[1] = 3.0f;
+            g.params[2] = 14.0f;
+            g.params[3] = static_cast<float>(lmCount);
+            for (int k = 0; k < lmCount; ++k) {
+                g.landmarks[k][0] = std::clamp(p[7 + k * 2] / imgW, 0.0f, 1.0f);
+                g.landmarks[k][1] = std::clamp(p[8 + k * 2] / imgH, 0.0f, 1.0f);
+            }
+            gpuBoxes.push_back(g);
+        }
+        if (VulkanComputeTracker::instance().setDetectionsFromAhwb(
+                rgba, gpuBoxes, static_cast<int64_t>(timestampNs))) {
+            return;
+        }
+    }
+
+    auto* tracker = reinterpret_cast<simd_tracking::CpuSimdObjectTracker*>(handle);
+    if (!tracker) return;
 
     std::vector<simd_tracking::TrackedFaceBox> boxes;
     boxes.reserve(static_cast<size_t>(count));
@@ -494,13 +545,25 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeSetTrackerDete
 JNIEXPORT jfloatArray JNICALL
 Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeTrackFacesAhwb(
     JNIEnv* env, jobject /*thiz*/, jlong handle, jobject rgbaHb, jlong timestampNs) {
-    auto* tracker = reinterpret_cast<simd_tracking::CpuSimdObjectTracker*>(handle);
-    if (!tracker || !rgbaHb) return nullptr;
+    if (!rgbaHb) return nullptr;
     AHardwareBuffer* rgba = AHardwareBuffer_fromHardwareBuffer(env, rgbaHb);
     if (!rgba) return nullptr;
 
     AHardwareBuffer_Desc desc{};
     AHardwareBuffer_describe(rgba, &desc);
+
+    // Preferred zero-lock path: Vulkan 1.3 compute pyramid + LK + NCC -> overlay SSBO
+    if (VulkanComputeTracker::instance().isReady()) {
+        std::vector<DetectionResult> gpuDets;
+        if (VulkanComputeTracker::instance().trackFromAhwb(
+                rgba, static_cast<int64_t>(timestampNs), gpuDets)) {
+            return toJFloatArray(env, PostProcessor::packDetections(gpuDets));
+        }
+        return nullptr;
+    }
+
+    auto* tracker = reinterpret_cast<simd_tracking::CpuSimdObjectTracker*>(handle);
+    if (!tracker) return nullptr;
 
     const auto trackStart = std::chrono::steady_clock::now();
     const auto tracked = tracker->trackFromRgbaAhwb(rgba, static_cast<int64_t>(timestampNs));

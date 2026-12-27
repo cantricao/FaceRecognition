@@ -1,5 +1,6 @@
 #include "VulkanCameraRenderer.h"
 #include "Log.h"
+#include "VulkanComputeTracker.h"
 #include "VulkanOverlayState.h"
 #include "camera_effect_tonemap_overlay_spv.h"
 
@@ -492,9 +493,12 @@ bool VulkanCameraRenderer::renderToWindow(
         return false;
     }
 
-    // Upload latest shared GPU overlay state without any JVM round-trip
+    // Prefer GPU-written overlay SSBO from VulkanComputeTracker (zero AHardwareBuffer_lock)
     if (overlayMapped_) {
-        OverlaySsboData ssbo = VulkanOverlayState::instance().snapshot();
+        OverlaySsboData ssbo{};
+        if (!VulkanComputeTracker::instance().copyLatestGpuOverlay(ssbo)) {
+            ssbo = VulkanOverlayState::instance().snapshot();
+        }
         std::memcpy(overlayMapped_, &ssbo, sizeof(ssbo));
     }
 
@@ -710,7 +714,10 @@ bool VulkanCameraRenderer::renderEffectToAhwb(
     }
 
     if (overlayMapped_) {
-        OverlaySsboData ssbo = VulkanOverlayState::instance().snapshot();
+        OverlaySsboData ssbo{};
+        if (!VulkanComputeTracker::instance().copyLatestGpuOverlay(ssbo)) {
+            ssbo = VulkanOverlayState::instance().snapshot();
+        }
         std::memcpy(overlayMapped_, &ssbo, sizeof(ssbo));
     }
 
