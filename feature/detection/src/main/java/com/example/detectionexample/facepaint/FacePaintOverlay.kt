@@ -144,13 +144,14 @@ fun FacePaintOverlay(
         val trackedFaces = trackedObjectsState.value
         val currentMesh by rememberUpdatedState(faceMeshState.value)
 
-        val anchorFrame = remember(trackedFaces, canvasSize, uiState.spaceMode) {
+        val anchorFrame = remember(trackedFaces, canvasSize, uiState.spaceMode, mirrorX) {
             if (!uiState.useFaceAnchor || canvasSize.width == 0 || canvasSize.height == 0) {
                 FaceAnchorFrame.UNLOCKED
             } else {
                 val frameToCanvas = OverlayViewConfig.getTransformationMatrix(
                     canvasSize.width.toFloat(),
                     canvasSize.height.toFloat(),
+                    mirrorX = mirrorX,
                 )
                 FaceAnchorFrame.fromTrackedFace(trackedFaces.firstOrNull(), frameToCanvas)
             }

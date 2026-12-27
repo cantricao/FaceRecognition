@@ -22,6 +22,9 @@ class DetectionDrawable(
     private val cachedTrackedPos = RectF()
     private val cachedPoint = FloatArray(2)
 
+    @Volatile
+    var mirrorX: Boolean = false
+
     override fun draw(canvas: Canvas) {
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         val drawWidth = when {
@@ -35,7 +38,7 @@ class DetectionDrawable(
             else -> screenHeight.toFloat()
         }
         val frameToCanvasMatrix =
-            OverlayViewConfig.getTransformationMatrix(drawWidth, drawHeight)
+            OverlayViewConfig.getTransformationMatrix(drawWidth, drawHeight, mirrorX = mirrorX)
 
         trackedObjectsState.value.forEach { recognition ->
             cachedTrackedPos.set(recognition.location)

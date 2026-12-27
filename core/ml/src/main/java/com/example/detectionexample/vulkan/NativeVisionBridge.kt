@@ -83,7 +83,8 @@ object NativeVisionBridge {
     fun updateOverlayBoxes(
         trackedObjects: List<TrackedRecognition>,
         imageWidth: Float,
-        imageHeight: Float
+        imageHeight: Float,
+        mirrorX: Boolean = false
     ) {
         if (!isVulkanReady() || imageWidth <= 0f || imageHeight <= 0f) return
         val count = trackedObjects.size.coerceAtMost(MAX_OVERLAY_BOXES)
@@ -95,9 +96,11 @@ object NativeVisionBridge {
         for (i in 0 until count) {
             val item = trackedObjects[i]
             val base = i * OVERLAY_BOX_STRIDE
-            packed[base + 0] = (item.location.left / imageWidth).coerceIn(0f, 1f)
+            val rawLeft = (item.location.left / imageWidth).coerceIn(0f, 1f)
+            val rawRight = (item.location.right / imageWidth).coerceIn(0f, 1f)
+            packed[base + 0] = if (mirrorX) 1f - rawRight else rawLeft
             packed[base + 1] = (item.location.top / imageHeight).coerceIn(0f, 1f)
-            packed[base + 2] = (item.location.right / imageWidth).coerceIn(0f, 1f)
+            packed[base + 2] = if (mirrorX) 1f - rawLeft else rawRight
             packed[base + 3] = (item.location.bottom / imageHeight).coerceIn(0f, 1f)
 
             packed[base + 4] = Color.red(item.color) / 255f
@@ -117,7 +120,8 @@ object NativeVisionBridge {
             packed[base + 11] = lmCount.toFloat()
             for (k in 0 until lmCount) {
                 val pt = item.landmark[k]
-                packed[base + 12 + k * 2] = (pt.x / imageWidth).coerceIn(0f, 1f)
+                val rawX = (pt.x / imageWidth).coerceIn(0f, 1f)
+                packed[base + 12 + k * 2] = if (mirrorX) 1f - rawX else rawX
                 packed[base + 12 + k * 2 + 1] = (pt.y / imageHeight).coerceIn(0f, 1f)
             }
         }

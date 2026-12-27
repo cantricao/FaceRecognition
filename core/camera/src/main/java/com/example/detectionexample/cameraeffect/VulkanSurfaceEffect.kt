@@ -17,6 +17,12 @@ class VulkanSurfaceEffect(
     processor,
     {}
 ) {
+    var mirrorOverlayX: Boolean
+        get() = processor.mirrorOverlayX
+        set(value) {
+            processor.mirrorOverlayX = value
+        }
+
     fun release() {
         processor.release()
     }

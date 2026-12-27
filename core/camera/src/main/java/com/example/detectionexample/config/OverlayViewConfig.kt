@@ -40,6 +40,7 @@ object OverlayViewConfig {
     }
 
     private const val SENSOR_ORIENTATION_90 = 90
+    private const val SENSOR_ORIENTATION_270 = 270
     private const val STROKE_WIDTH_FACTOR = 8f
 
     fun setFrameConfiguration(
@@ -48,12 +49,14 @@ object OverlayViewConfig {
         sensorOrientation: Int
     ) {
         this.sensorOrientation = sensorOrientation.toFloat()
-        if (sensorOrientation != SENSOR_ORIENTATION_90) {
-            frameWidth = width
-            frameHeight = height
-        } else {
+        val isRotated = sensorOrientation == SENSOR_ORIENTATION_90 ||
+            sensorOrientation == SENSOR_ORIENTATION_270
+        if (isRotated) {
             frameWidth = height
             frameHeight = width
+        } else {
+            frameWidth = width
+            frameHeight = height
         }
     }
 
@@ -73,18 +76,26 @@ object OverlayViewConfig {
     }
 
     /**
-     * Returns a transformation matrix from one reference frame into another. Handles cropping (if
-     * maintaining aspect ratio is desired) and rotation.
-     * @return The transformation fulfilling the desired requirements.
+     * Returns a transformation matrix mapping un-mirrored upright frame coordinates into canvas
+     * coordinates. Applies horizontal mirroring only for display when [mirrorX] is true.
      */
     fun getTransformationMatrix(
         screenWidth: Float,
-        screenHeight: Float
+        screenHeight: Float,
+        mirrorX: Boolean = false
     ): Matrix {
         val matrix = Matrix()
-        val scaleFactorX = screenWidth * 1f / frameWidth.toFloat()
-        val scaleFactorY = screenHeight * 1f / frameHeight.toFloat()
-        matrix.setScale(scaleFactorX, scaleFactorY)
+        if (frameWidth <= 0 || frameHeight <= 0 || screenWidth <= 0f || screenHeight <= 0f) {
+            return matrix
+        }
+        val scaleFactorX = screenWidth / frameWidth.toFloat()
+        val scaleFactorY = screenHeight / frameHeight.toFloat()
+        if (mirrorX) {
+            matrix.setScale(-scaleFactorX, scaleFactorY)
+            matrix.postTranslate(screenWidth, 0f)
+        } else {
+            matrix.setScale(scaleFactorX, scaleFactorY)
+        }
         return matrix
     }
 }

@@ -42,6 +42,9 @@ class VulkanSurfaceProcessor(
     private val surfaceTransform = FloatArray(16)
     private var isReleased = false
 
+    @Volatile
+    var mirrorOverlayX: Boolean = false
+
     private var surfaceRequested = false
     private var outputSurfaceProvided = false
     private var inputWidth = 0
@@ -130,7 +133,8 @@ class VulkanSurfaceProcessor(
             NativeVisionBridge.updateOverlayBoxes(
                 trackedObjectsState.value,
                 inputWidth.coerceAtLeast(1).toFloat(),
-                inputHeight.coerceAtLeast(1).toFloat()
+                inputHeight.coerceAtLeast(1).toFloat(),
+                mirrorX = mirrorOverlayX
             )
             for ((surfaceOutput, surface) in outputSurfaces.entries) {
                 surfaceOutput.updateTransformMatrix(surfaceTransform, IDENTITY_MATRIX)

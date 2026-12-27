@@ -88,6 +88,7 @@ class CameraXViewModel @Inject constructor(application: Application) : AndroidVi
     private var cameraProvider: ProcessCameraProvider? = null
     private var extensionsManager: ExtensionsManager? = null
     private var mActiveRecording: Recording? = null
+    private var activeSurfaceEffect: VulkanSurfaceEffect? = null
 
     private val _cameraUiState: MutableStateFlow<CameraUiState> = MutableStateFlow(CameraUiState())
     private val _captureUiState: MutableStateFlow<CaptureState> = MutableStateFlow(CaptureState.CaptureNotReady)
@@ -214,8 +215,14 @@ class CameraXViewModel @Inject constructor(application: Application) : AndroidVi
         cameraController.cameraSelector = cameraSelector
         cameraController.bindToLifecycle(lifecycleOwner)
 
+        activeSurfaceEffect?.release()
+        val isFront = currentCameraUiState.cameraLens == CameraSelector.LENS_FACING_FRONT
+        val surfaceEffect = VulkanSurfaceEffect(trackedObjectsState).apply {
+            mirrorOverlayX = isFront
+        }
+        activeSurfaceEffect = surfaceEffect
         val effects = mutableSetOf<CameraEffect>()
-        effects.add(VulkanSurfaceEffect(trackedObjectsState))
+        effects.add(surfaceEffect)
         effects.add(VulkanImageEffect(trackedObjectsState))
         cameraController.setEffects(effects)
 
@@ -527,6 +534,12 @@ class CameraXViewModel @Inject constructor(application: Application) : AndroidVi
             )
             _captureUiState.emit(CaptureState.CaptureNotReady)
         }
+    }
+
+    override fun onCleared() {
+        activeSurfaceEffect?.release()
+        activeSurfaceEffect = null
+        super.onCleared()
     }
 
     private fun cameraLensToSelector(@LensFacing lensFacing: Int): CameraSelector =

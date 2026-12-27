@@ -36,8 +36,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,10 +47,13 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -91,6 +96,7 @@ import com.bumptech.glide.request.RequestOptions
 import com.example.detectionexample.compose.adaptive.FormFactorPreviews
 import com.example.detectionexample.config.OverlayViewConfig
 import com.example.detectionexample.core.ui.R
+import com.example.detectionexample.enrollment.EnrollmentPhase
 import com.example.detectionexample.facepaint.FacePaintOverlay
 import com.example.detectionexample.facepaint.FacePaintViewModel
 import com.example.detectionexample.glide.GlideOverlayBitmapTransformation
@@ -309,7 +315,16 @@ fun CameraPreview(
     ) {
         val facePaintState by facePaintViewModel.uiState.collectAsStateWithLifecycle()
         val faceMeshState = viewModel.faceMeshState.collectAsStateWithLifecycle()
+        val enrollmentState by viewModel.enrollmentState.collectAsStateWithLifecycle()
+        val matchTimedOut by viewModel.matchTimedOut.collectAsStateWithLifecycle()
         val isFrontCamera = cameraState.cameraLens == CameraSelector.LENS_FACING_FRONT
+        var showEnrollDialog by rememberSaveable { mutableStateOf(false) }
+        var enrollNameInput by rememberSaveable { mutableStateOf("") }
+
+        LaunchedEffect(isFrontCamera) {
+            drawable.mirrorX = isFrontCamera
+            viewModel.onCameraLensChanged(isFrontCamera)
+        }
 
         LaunchedEffect(facePaintState.isPaintModeEnabled, facePaintState.use3dMeshPbr, isFrontCamera) {
             viewModel.setFaceMeshEnabled(
@@ -335,7 +350,118 @@ fun CameraPreview(
             )
         }
 
-        // Top Control Bar (Face Paint, Settings, Manual Controls & Telemetry toggle)
+        // Multi-frame enrollment progress & per-frame AcquiredInfo quality hint
+        if (enrollmentState.phase != EnrollmentPhase.IDLE &&
+            enrollmentState.phase != EnrollmentPhase.CANCELLED
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 72.dp, start = 16.dp, end = 16.dp)
+                    .widthIn(max = 360.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (enrollmentState.isActive) {
+                                "Đăng ký: ${enrollmentState.targetName} (${enrollmentState.acceptedSamples}/${enrollmentState.requiredSamples})"
+                            } else {
+                                enrollmentState.targetName.ifBlank { "Đăng ký khuôn mặt" }
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(
+                            onClick = {
+                                if (enrollmentState.isActive) viewModel.cancelEnrollment()
+                                else viewModel.dismissEnrollmentStatus()
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close Enrollment",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { enrollmentState.progress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = enrollmentState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else if (matchTimedOut && !facePaintState.isPaintModeEnabled) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 72.dp)
+            ) {
+                Text(
+                    text = "Chưa khớp khuôn mặt (3.5s) — nhấn Enroll để đăng ký",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        if (showEnrollDialog) {
+            AlertDialog(
+                onDismissRequest = { showEnrollDialog = false },
+                title = { Text("Đăng ký khuôn mặt (5 frame)") },
+                text = {
+                    OutlinedTextField(
+                        value = enrollNameInput,
+                        onValueChange = { enrollNameInput = it },
+                        label = { Text("Tên người") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val trimmed = enrollNameInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                showEnrollDialog = false
+                                enrollNameInput = ""
+                                viewModel.startMultiFrameEnrollment(trimmed)
+                            }
+                        },
+                        enabled = enrollNameInput.isNotBlank()
+                    ) {
+                        Text("Bắt đầu")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEnrollDialog = false }) {
+                        Text("Hủy")
+                    }
+                }
+            )
+        }
+
+        // Top Control Bar (Enroll, Face Paint, Manual Controls & Telemetry toggle)
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -344,6 +470,29 @@ fun CameraPreview(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text("Multi-frame Face Enroll") } },
+                state = rememberTooltipState()
+            ) {
+                FilledTonalIconButton(
+                    onClick = {
+                        if (enrollmentState.isActive) {
+                            viewModel.cancelEnrollment()
+                        } else {
+                            showEnrollDialog = true
+                        }
+                    },
+                    modifier = Modifier.semantics(mergeDescendants = true) {}
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Face,
+                        contentDescription = "Enroll Face",
+                        tint = if (enrollmentState.isActive) MaterialTheme.colorScheme.primary else Color.White
+                    )
+                }
+            }
+
             TooltipBox(
                 positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                 tooltip = { PlainTooltip { Text("Toggle AR Face Paint (P)") } },
