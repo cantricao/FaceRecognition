@@ -493,12 +493,10 @@ bool VulkanCameraRenderer::renderToWindow(
         return false;
     }
 
-    // Prefer GPU-written overlay SSBO from VulkanComputeTracker (zero AHardwareBuffer_lock)
-    if (overlayMapped_) {
-        OverlaySsboData ssbo{};
-        if (!VulkanComputeTracker::instance().copyLatestGpuOverlay(ssbo)) {
-            ssbo = VulkanOverlayState::instance().snapshot();
-        }
+    // Bind GPU-written overlay SSBO from VulkanComputeTracker directly (zero 4 KB memcpy, zero AHWB lock)
+    auto gpuOverlay = VulkanComputeTracker::instance().borrowLatestGpuOverlayBuffer();
+    if (!gpuOverlay.valid() && overlayMapped_) {
+        const OverlaySsboData ssbo = VulkanOverlayState::instance().snapshot();
         std::memcpy(overlayMapped_, &ssbo, sizeof(ssbo));
     }
 
@@ -534,7 +532,9 @@ bool VulkanCameraRenderer::renderToWindow(
 
     VkDescriptorImageInfo camInfo{VK_NULL_HANDLE, srcView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkDescriptorImageInfo outInfo{VK_NULL_HANDLE, stagingView_, VK_IMAGE_LAYOUT_GENERAL};
-    VkDescriptorBufferInfo ssboInfo{overlayBuffer_, 0, sizeof(OverlaySsboData)};
+    VkDescriptorBufferInfo ssboInfo = gpuOverlay.valid()
+        ? VkDescriptorBufferInfo{gpuOverlay.buffer, 0, gpuOverlay.size}
+        : VkDescriptorBufferInfo{overlayBuffer_, 0, sizeof(OverlaySsboData)};
 
     VkWriteDescriptorSet writes[3]{};
     writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -578,6 +578,7 @@ bool VulkanCameraRenderer::renderToWindow(
     const auto cpuStart = std::chrono::steady_clock::now();
     float gpuElapsedMs = -1.0f;
     {
+        // Lock order: VulkanComputeTracker::mutex_ (held by gpuOverlay) -> VulkanContext::queueMutex().
         std::lock_guard<std::mutex> qlock(vk.queueMutex());
         VkCommandBuffer cmd = vk.beginSingleTimeCommand();
         if (cmd != VK_NULL_HANDLE) {
@@ -585,6 +586,12 @@ bool VulkanCameraRenderer::renderToWindow(
             if (qpool != VK_NULL_HANDLE) {
                 vkCmdResetQueryPool(cmd, qpool, 0, 2);
                 vk.writeTimestamp(cmd, qpool, 0);
+            }
+            if (gpuOverlay.valid()) {
+                vk.recordBufferBarrier(cmd, gpuOverlay.buffer, gpuOverlay.size,
+                                       VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
             }
             vk.recordImageBarrier(cmd, srcImg.image,
                                   VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -713,11 +720,10 @@ bool VulkanCameraRenderer::renderEffectToAhwb(
         return false;
     }
 
-    if (overlayMapped_) {
-        OverlaySsboData ssbo{};
-        if (!VulkanComputeTracker::instance().copyLatestGpuOverlay(ssbo)) {
-            ssbo = VulkanOverlayState::instance().snapshot();
-        }
+    // Bind GPU-written overlay SSBO from VulkanComputeTracker directly (zero 4 KB memcpy, zero AHWB lock)
+    auto gpuOverlay = VulkanComputeTracker::instance().borrowLatestGpuOverlayBuffer();
+    if (!gpuOverlay.valid() && overlayMapped_) {
+        const OverlaySsboData ssbo = VulkanOverlayState::instance().snapshot();
         std::memcpy(overlayMapped_, &ssbo, sizeof(ssbo));
     }
 
@@ -735,7 +741,9 @@ bool VulkanCameraRenderer::renderEffectToAhwb(
 
     VkDescriptorImageInfo camInfo{VK_NULL_HANDLE, srcImg.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     VkDescriptorImageInfo outInfo{VK_NULL_HANDLE, stagingView_, VK_IMAGE_LAYOUT_GENERAL};
-    VkDescriptorBufferInfo ssboInfo{overlayBuffer_, 0, sizeof(OverlaySsboData)};
+    VkDescriptorBufferInfo ssboInfo = gpuOverlay.valid()
+        ? VkDescriptorBufferInfo{gpuOverlay.buffer, 0, gpuOverlay.size}
+        : VkDescriptorBufferInfo{overlayBuffer_, 0, sizeof(OverlaySsboData)};
     VkWriteDescriptorSet writes[3]{};
     writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, ds, 0, 0, 1,
                  VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &camInfo, nullptr, nullptr};
@@ -761,9 +769,16 @@ bool VulkanCameraRenderer::renderEffectToAhwb(
 
     bool ok = false;
     {
+        // Lock order: VulkanComputeTracker::mutex_ (held by gpuOverlay) -> VulkanContext::queueMutex().
         std::lock_guard<std::mutex> qlock(vk.queueMutex());
         VkCommandBuffer cmd = vk.beginSingleTimeCommand();
         if (cmd != VK_NULL_HANDLE) {
+            if (gpuOverlay.valid()) {
+                vk.recordBufferBarrier(cmd, gpuOverlay.buffer, gpuOverlay.size,
+                                       VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+            }
             vk.recordImageBarrier(cmd, srcImg.image,
                                   VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                   0, VK_ACCESS_SHADER_READ_BIT,
