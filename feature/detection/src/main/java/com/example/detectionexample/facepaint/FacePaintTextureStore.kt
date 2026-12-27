@@ -19,6 +19,7 @@ class FacePaintTextureStore(context: Context) : TextureBitmapStore {
     private val resources = context.applicationContext.resources
     private val textureResources: Map<String, Int> = mapOf(
         SPARKLY_TEXTURE_ID to R.drawable.face_paint_sparkly,
+        SPARKLY_NORMAL_TEXTURE_ID to R.drawable.face_paint_sparkly_normal,
     )
     private val loadedBitmaps = mutableMapOf<String, Bitmap>()
 
@@ -44,6 +45,7 @@ class FacePaintTextureStore(context: Context) : TextureBitmapStore {
 
     companion object {
         const val SPARKLY_TEXTURE_ID = "face-paint-sparkly"
+        const val SPARKLY_NORMAL_TEXTURE_ID = "face-paint-sparkly-normal"
     }
 }
 

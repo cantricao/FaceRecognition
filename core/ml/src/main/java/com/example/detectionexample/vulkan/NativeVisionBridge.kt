@@ -1,6 +1,7 @@
 package com.example.detectionexample.vulkan
 
 import android.content.res.AssetManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PointF
 import android.graphics.RectF
@@ -344,6 +345,73 @@ object NativeVisionBridge {
     fun benchmarkSimdKernels(iterations: Int = 2000): FloatArray =
         if (isNativeLoaded) nativeBenchmarkSimdKernels(iterations) else FloatArray(0)
 
+    // --- 3D Face Mesh UV + Vulkan 1.3 PBR Face Painting ---
+    fun isFaceMeshPbrSupported(): Boolean =
+        if (isNativeLoaded && isVulkanReady()) {
+            try {
+                nativeIsFaceMeshPbrSupported()
+            } catch (_: UnsatisfiedLinkError) {
+                false
+            }
+        } else {
+            false
+        }
+
+    fun updateFaceMesh(xyz468: FloatArray?, active: Boolean, mirrorX: Boolean = false) {
+        if (!isNativeLoaded || !isVulkanReady()) return
+        try {
+            nativeUpdateFaceMesh(xyz468, active, mirrorX)
+        } catch (_: UnsatisfiedLinkError) {
+            // Older native binary safety guard
+        }
+    }
+
+    fun clearFaceMesh() {
+        if (!isNativeLoaded || !isVulkanReady()) return
+        try {
+            nativeClearFaceMesh()
+        } catch (_: UnsatisfiedLinkError) {
+            // Ignore
+        }
+    }
+
+    fun updateFaceMeshPbr(
+        metallic: Float,
+        roughness: Float,
+        sparkleStrength: Float,
+        opacity: Float,
+        sparkleUvScale: Float = 7.0f,
+    ) {
+        if (!isNativeLoaded || !isVulkanReady()) return
+        try {
+            nativeUpdateFaceMeshPbr(metallic, roughness, sparkleStrength, opacity, sparkleUvScale)
+        } catch (_: UnsatisfiedLinkError) {
+            // Ignore
+        }
+    }
+
+    fun updateFacePaintAlbedoBitmap(bitmap: Bitmap): Boolean =
+        if (isNativeLoaded && isVulkanReady() && !bitmap.isRecycled) {
+            try {
+                nativeUpdateFacePaintAlbedoBitmap(bitmap)
+            } catch (_: UnsatisfiedLinkError) {
+                false
+            }
+        } else {
+            false
+        }
+
+    fun updateFacePaintNormalBitmap(bitmap: Bitmap): Boolean =
+        if (isNativeLoaded && isVulkanReady() && !bitmap.isRecycled) {
+            try {
+                nativeUpdateFacePaintNormalBitmap(bitmap)
+            } catch (_: UnsatisfiedLinkError) {
+                false
+            }
+        } else {
+            false
+        }
+
     const val STAGE_ACQUIRE_AHWB = 0
     const val STAGE_YUV_TO_RGBA = 1
     const val STAGE_PREPROCESS_BLOB = 2
@@ -441,4 +509,18 @@ object NativeVisionBridge {
     ): FloatArray?
 
     private external fun nativeBenchmarkSimdKernels(iterations: Int): FloatArray
+
+    private external fun nativeIsFaceMeshPbrSupported(): Boolean
+    private external fun nativeUpdateFaceMesh(xyz468: FloatArray?, active: Boolean, mirrorX: Boolean)
+    private external fun nativeClearFaceMesh()
+    private external fun nativeUpdateFaceMeshPbr(
+        metallic: Float,
+        roughness: Float,
+        sparkleStrength: Float,
+        opacity: Float,
+        sparkleUvScale: Float
+    )
+
+    private external fun nativeUpdateFacePaintAlbedoBitmap(bitmap: Bitmap): Boolean
+    private external fun nativeUpdateFacePaintNormalBitmap(bitmap: Bitmap): Boolean
 }

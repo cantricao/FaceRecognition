@@ -307,6 +307,15 @@ fun CameraPreview(
         contentAlignment = Alignment.Center
     ) {
         val facePaintState by facePaintViewModel.uiState.collectAsStateWithLifecycle()
+        val faceMeshState = viewModel.faceMeshState.collectAsStateWithLifecycle()
+
+        LaunchedEffect(facePaintState.isPaintModeEnabled, facePaintState.use3dMeshPbr) {
+            viewModel.setFaceMeshEnabled(
+                context = context,
+                enabled = facePaintState.isPaintModeEnabled && facePaintState.use3dMeshPbr,
+                mirrorX = false,
+            )
+        }
 
         AndroidView(
             factory = { previewView },
@@ -316,6 +325,7 @@ fun CameraPreview(
         if (facePaintState.isPaintModeEnabled) {
             FacePaintOverlay(
                 trackedObjectsState = trackedObjectsState,
+                faceMeshState = faceMeshState,
                 viewModel = facePaintViewModel,
                 onClose = { facePaintViewModel.togglePaintMode() },
                 modifier = Modifier.fillMaxSize(),

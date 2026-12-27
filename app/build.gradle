@@ -52,7 +52,7 @@ android {
     }
 
     androidResources {
-        noCompress 'tflite', 'onnx', 'param', 'bin', 'spv'
+        noCompress 'tflite', 'onnx', 'param', 'bin', 'spv', 'task'
     }
 
     buildFeatures {

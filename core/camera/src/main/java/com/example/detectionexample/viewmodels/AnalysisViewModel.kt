@@ -1,5 +1,6 @@
 package com.example.detectionexample.viewmodels
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorSpace
@@ -16,7 +17,9 @@ import com.example.detectionexample.config.ModelConfig
 import com.example.detectionexample.config.OverlayViewConfig
 import com.example.detectionexample.core.common.util.traceSection
 import com.example.detectionexample.detector.TfliteDetectorHelper
+import com.example.detectionexample.facemesh.MediaPipeFaceMeshLandmarker
 import com.example.detectionexample.gpu.AgslFaceCropper
+import com.example.detectionexample.models.FaceMeshFrame
 import com.example.detectionexample.models.Recognition
 import com.example.detectionexample.models.TrackedRecognition
 import com.example.detectionexample.repository.ExtractorRepository
@@ -57,10 +60,24 @@ class AnalysisViewModel @Inject constructor(
         MutableStateFlow(emptyList())
     val trackedObserver: StateFlow<List<TrackedRecognition>> = _trackedObjects
 
+    private val _faceMeshState = MutableStateFlow<FaceMeshFrame?>(null)
+    val faceMeshState: StateFlow<FaceMeshFrame?> = _faceMeshState.asStateFlow()
+
     private val _telemetryState = MutableStateFlow(PipelineTelemetrySnapshot())
     val telemetryState: StateFlow<PipelineTelemetrySnapshot> = _telemetryState.asStateFlow()
     private val profiledFrameCount = AtomicLong(0L)
     private val hybridFaceTracker = HybridFaceTracker()
+
+    @Volatile
+    private var faceMeshLandmarker: MediaPipeFaceMeshLandmarker? = null
+
+    @Volatile
+    private var isFaceMeshEnabled: Boolean = false
+
+    @Volatile
+    private var faceMeshMirrorX: Boolean = false
+
+    private val isFaceMeshDetecting = AtomicBoolean(false)
 
     private var modelFilename = ModelConfig.DETECTOR_DEFAULT_MODEL
 
@@ -87,6 +104,48 @@ class AnalysisViewModel @Inject constructor(
     private var detectedTime by mutableStateOf(0L)
     private var statedTime = System.currentTimeMillis()
     var needUpdateTrackerImageSourceInfo by mutableStateOf(true)
+
+    /**
+     * Enables or disables 468-vertex 3D MediaPipe Face Landmarker inference on camera frames.
+     * Kept disabled unless AR Face Paint 3D mode is active so normal recognition incurs zero cost.
+     */
+    fun setFaceMeshEnabled(context: Context, enabled: Boolean, mirrorX: Boolean = false) {
+        isFaceMeshEnabled = enabled
+        faceMeshMirrorX = mirrorX
+        if (enabled) {
+            if (faceMeshLandmarker == null) {
+                faceMeshLandmarker = MediaPipeFaceMeshLandmarker(context.applicationContext)
+            }
+        } else {
+            _faceMeshState.value = null
+            NativeVisionBridge.clearFaceMesh()
+        }
+    }
+
+    private fun maybeRunFaceMesh(timestampNs: Long) {
+        if (!isFaceMeshEnabled || !::processingBitmap.isInitialized || processingBitmap.isRecycled) {
+            return
+        }
+        val landmarker = faceMeshLandmarker ?: return
+        if (!isFaceMeshDetecting.compareAndSet(false, true)) return
+        val frameBitmap = processingBitmap
+        val mirrorX = faceMeshMirrorX
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                val mesh = traceSection("CameraX:MediaPipeFaceMesh468") {
+                    landmarker.detect(frameBitmap, timestampNs)
+                }
+                _faceMeshState.value = mesh
+                if (mesh != null && isFaceMeshEnabled) {
+                    NativeVisionBridge.updateFaceMesh(mesh.landmarks468, active = true, mirrorX = mirrorX)
+                } else {
+                    NativeVisionBridge.clearFaceMesh()
+                }
+            } finally {
+                isFaceMeshDetecting.set(false)
+            }
+        }
+    }
 
     fun observeTrackedObject(
         timestamp: Long,
@@ -212,6 +271,10 @@ class AnalysisViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        isFaceMeshEnabled = false
+        faceMeshLandmarker?.close()
+        faceMeshLandmarker = null
+        NativeVisionBridge.clearFaceMesh()
         hybridFaceTracker.close()
         if (::processingBitmap.isInitialized && !processingBitmap.isRecycled &&
             processingBitmap.config != Bitmap.Config.HARDWARE
@@ -314,6 +377,7 @@ class AnalysisViewModel @Inject constructor(
                                     processingBitmap = wrapped
                                 }
                             }
+                            maybeRunFaceMesh(frameStartNs)
                             lastFrameWidth = uprightTrackHb.width.toFloat()
                             lastFrameHeight = uprightTrackHb.height.toFloat()
                             observeTrackedObject(
@@ -362,6 +426,7 @@ class AnalysisViewModel @Inject constructor(
                                 processingBitmap = wrapped
                             }
                         }
+                        maybeRunFaceMesh(frameStartNs)
                     }
                     NativeVisionBridge.recordStageTiming(
                         NativeVisionBridge.STAGE_TOTAL_END_TO_END,
@@ -405,6 +470,7 @@ class AnalysisViewModel @Inject constructor(
         frontBitmap = currentBack
         bufferCanvas?.setBitmap(backBitmap)
         processingBitmap = currentBack
+        maybeRunFaceMesh(frameStartNs)
 
         viewModelScope.launch(Dispatchers.Default) {
             try {

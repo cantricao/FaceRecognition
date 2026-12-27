@@ -21,3 +21,6 @@ tmp/
 .claude/
 
 
+
+# Downloaded MediaPipe Face Landmarker model
+app/src/main/assets/face_landmarker.task

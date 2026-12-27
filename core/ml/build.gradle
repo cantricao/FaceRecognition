@@ -193,6 +193,7 @@ dependencies {
     // modules under :litert_npu_runtime_libraries:* so non-matching devices skip downloading them.
     litertAar libs.litert
     implementation libs.mlkit.face.detection
+    implementation libs.mediapipe.tasks.vision
     implementation libs.opencv
 
     implementation libs.hilt.android
