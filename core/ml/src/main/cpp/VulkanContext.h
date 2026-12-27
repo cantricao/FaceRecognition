@@ -44,6 +44,7 @@ public:
     bool hasVulkan13() const { return apiVersion_ >= VK_API_VERSION_1_3; }
     bool hasSynchronization2() const { return hasSynchronization2_; }
     bool hasMaintenance4() const { return hasMaintenance4_; }
+    bool hasGraphicsQueue() const { return hasGraphicsQueue_; }
     uint32_t apiVersion() const { return apiVersion_; }
     float timestampPeriodNs() const { return timestampPeriodNs_; }
     const std::string& deviceName() const { return deviceName_; }
@@ -153,6 +154,7 @@ private:
     bool hasExternalFenceFd_ = false;
     bool hasSynchronization2_ = false;
     bool hasMaintenance4_ = false;
+    bool hasGraphicsQueue_ = false;
     bool supportsTimestamps_ = false;
     uint32_t apiVersion_ = VK_API_VERSION_1_1;
     float timestampPeriodNs_ = 0.0f;

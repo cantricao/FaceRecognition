@@ -76,6 +76,9 @@ bool VulkanCameraRenderer::initialize() {
         return false;
     }
 
+    // Optional 3D PBR face-mesh graphics pass (requires VK_QUEUE_GRAPHICS_BIT)
+    (void)faceMeshRenderer_.initialize();
+
     initialized_ = true;
     VV_LOGI("VulkanCameraRenderer initialized");
     return true;
@@ -104,6 +107,7 @@ void VulkanCameraRenderer::shutdown() {
             }
         }
         targets_.clear();
+        faceMeshRenderer_.shutdown();
         destroyOverlaySsbo();
         destroyStaging();
         for (auto& [_, fp] : pipelines_) {
@@ -135,7 +139,8 @@ bool VulkanCameraRenderer::ensureStaging(uint32_t width, uint32_t height) {
     destroyStaging();
     if (!VulkanContext::instance().createDeviceLocalImage(
             width, height, VK_FORMAT_R8G8B8A8_UNORM,
-            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
             stagingImage_, stagingMem_, stagingView_)) {
         return false;
     }
@@ -145,6 +150,7 @@ bool VulkanCameraRenderer::ensureStaging(uint32_t width, uint32_t height) {
 }
 
 void VulkanCameraRenderer::destroyStaging() {
+    faceMeshRenderer_.invalidateFramebuffer();
     VkDevice dev = VulkanContext::instance().device();
     if (dev != VK_NULL_HANDLE) {
         if (stagingView_ != VK_NULL_HANDLE) vkDestroyImageView(dev, stagingView_, nullptr);
@@ -607,10 +613,18 @@ bool VulkanCameraRenderer::renderToWindow(
             vkCmdPushConstants(cmd, fp->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
             vkCmdDispatch(cmd, divCeil(outW, 16u), divCeil(outH, 16u), 1);
 
+            const bool drewFaceMesh = faceMeshRenderer_.recordPass(
+                cmd, stagingImage_, stagingView_, outW, outH, /*meshToScreen16=*/nullptr, /*flipY=*/0u);
             vk.recordImageBarrier(cmd, stagingImage_,
-                                  VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                  VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                                  drewFaceMesh ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                               : VK_IMAGE_LAYOUT_GENERAL,
+                                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                  drewFaceMesh ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                                               : VK_ACCESS_SHADER_WRITE_BIT,
+                                  VK_ACCESS_TRANSFER_READ_BIT,
+                                  drewFaceMesh ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                               : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                  VK_PIPELINE_STAGE_TRANSFER_BIT);
             vk.recordImageBarrier(cmd, swapImg,
                                   VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                   0, VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -792,10 +806,19 @@ bool VulkanCameraRenderer::renderEffectToAhwb(
             vkCmdPushConstants(cmd, fp->layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
             vkCmdDispatch(cmd, divCeil(dstDesc.width, 16u), divCeil(dstDesc.height, 16u), 1);
 
+            const bool drewFaceMesh = faceMeshRenderer_.recordPass(
+                cmd, stagingImage_, stagingView_, dstDesc.width, dstDesc.height,
+                /*meshToScreen16=*/nullptr, /*flipY=*/0u);
             vk.recordImageBarrier(cmd, stagingImage_,
-                                  VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                  VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
-                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                                  drewFaceMesh ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                                               : VK_IMAGE_LAYOUT_GENERAL,
+                                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                  drewFaceMesh ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                                               : VK_ACCESS_SHADER_WRITE_BIT,
+                                  VK_ACCESS_TRANSFER_READ_BIT,
+                                  drewFaceMesh ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                                               : VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                  VK_PIPELINE_STAGE_TRANSFER_BIT);
             vk.recordImageBarrier(cmd, dstImg.image,
                                   VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                   0, VK_ACCESS_TRANSFER_WRITE_BIT,

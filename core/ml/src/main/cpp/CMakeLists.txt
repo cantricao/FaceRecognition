@@ -24,6 +24,22 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(SHADER_OUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders")
 file(MAKE_DIRECTORY "${SHADER_OUT_DIR}")
 
+function(compile_shader SHADER_FILE SYMBOL_NAME)
+    set(SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SHADER_FILE}")
+    string(REPLACE "." "_" SHADER_SAFE "${SHADER_FILE}")
+    set(SPV "${SHADER_OUT_DIR}/${SHADER_SAFE}.spv")
+    set(HDR "${SHADER_OUT_DIR}/${SHADER_SAFE}_spv.h")
+    add_custom_command(
+        OUTPUT "${HDR}"
+        COMMAND "${GLSLC_EXECUTABLE}" --target-env=vulkan1.3 -O "${SRC}" -o "${SPV}"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/spv_to_header.py"
+                "${SPV}" "${HDR}" "${SYMBOL_NAME}"
+        DEPENDS "${SRC}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/spv_to_header.py"
+        COMMENT "Compiling Vulkan 1.3 shader ${SHADER_FILE}"
+        VERBATIM)
+    set(GENERATED_SHADER_HEADERS ${GENERATED_SHADER_HEADERS} "${HDR}" PARENT_SCOPE)
+endfunction()
+
 function(compile_comp_shader SHADER_NAME SYMBOL_NAME)
     set(SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${SHADER_NAME}.comp")
     set(SPV "${SHADER_OUT_DIR}/${SHADER_NAME}.spv")
@@ -45,6 +61,8 @@ compile_comp_shader(preprocess_litert_blob kPreprocessLitertBlobSpv)
 compile_comp_shader(camera_effect_tonemap_overlay kCameraEffectTonemapOverlaySpv)
 compile_comp_shader(tracking_luma_downsample kTrackingLumaDownsampleSpv)
 compile_comp_shader(tracking_lk_ncc kTrackingLkNccSpv)
+compile_shader(face_paint_pbr.vert kFacePaintPbrVertSpv)
+compile_shader(face_paint_pbr.frag kFacePaintPbrFragSpv)
 
 add_custom_target(vulkan_shaders DEPENDS ${GENERATED_SHADER_HEADERS})
 
@@ -101,6 +119,8 @@ add_library(vulkan_vision_jni SHARED
     VulkanContext.cpp
     VulkanOverlayState.cpp
     VulkanComputeTracker.cpp
+    VulkanFaceMeshState.cpp
+    VulkanFaceMeshRenderer.cpp
     AhwbPipelineBuffers.cpp
     LiteRtAhwbEngine.cpp
     OpenCvAhwbDetector.cpp

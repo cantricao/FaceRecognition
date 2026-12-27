@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VulkanContext.h"
+#include "VulkanFaceMeshRenderer.h"
 
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
@@ -92,6 +93,7 @@ private:
 
     std::unordered_map<uint64_t, FormatPipeline> pipelines_;
     std::unordered_map<ANativeWindow*, SwapchainTarget> targets_;
+    VulkanFaceMeshRenderer faceMeshRenderer_;
 };
 
 }  // namespace vulkan_vision

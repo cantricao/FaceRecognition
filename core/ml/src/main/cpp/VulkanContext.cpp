@@ -207,6 +207,7 @@ bool VulkanContext::selectPhysicalDevice() {
                 (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT)) {
                 physicalDevice_ = candidate;
                 queueFamilyIndex_ = i;
+                hasGraphicsQueue_ = true;
                 supportsTimestamps_ = qProps[i].timestampValidBits > 0;
                 break;
             }
@@ -216,6 +217,7 @@ bool VulkanContext::selectPhysicalDevice() {
                 if (qProps[i].queueFlags & VK_QUEUE_COMPUTE_BIT) {
                     physicalDevice_ = candidate;
                     queueFamilyIndex_ = i;
+                    hasGraphicsQueue_ = false;
                     supportsTimestamps_ = qProps[i].timestampValidBits > 0;
                     break;
                 }

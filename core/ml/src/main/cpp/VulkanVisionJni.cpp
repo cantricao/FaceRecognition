@@ -1,4 +1,5 @@
 #include <android/asset_manager_jni.h>
+#include <android/bitmap.h>
 #include <android/hardware_buffer_jni.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
@@ -12,6 +13,7 @@
 #include "VulkanCameraRenderer.h"
 #include "VulkanComputeTracker.h"
 #include "VulkanContext.h"
+#include "VulkanFaceMeshState.h"
 #include "VulkanOverlayState.h"
 #include "tracking/CpuSimdObjectTracker.h"
 
@@ -606,6 +608,93 @@ Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeBenchmarkSimdK
         static_cast<float>(r.vectorExtensionEnabled)
     };
     return toJFloatArray(env, out);
+}
+
+// --- 3D Face Mesh UV + Vulkan 1.3 PBR Face Painting ---
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeIsFaceMeshPbrSupported(
+    JNIEnv* /*env*/, jobject /*thiz*/) {
+    auto& vk = VulkanContext::instance();
+    return (vk.isReady() && vk.hasGraphicsQueue()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeUpdateFaceMesh(
+    JNIEnv* env, jobject /*thiz*/, jfloatArray xyz468, jboolean active, jboolean mirrorX) {
+    if (!xyz468) {
+        VulkanFaceMeshState::instance().clearMesh();
+        return;
+    }
+    const jsize len = env->GetArrayLength(xyz468);
+    if (len < static_cast<jsize>(kFaceMeshLandmarkCount * 3u)) {
+        VulkanFaceMeshState::instance().clearMesh();
+        return;
+    }
+    std::vector<float> buf(kFaceMeshLandmarkCount * 3u);
+    env->GetFloatArrayRegion(xyz468, 0, static_cast<jsize>(buf.size()), buf.data());
+    VulkanFaceMeshState::instance().updateLandmarks(
+        buf.data(), buf.size(), active == JNI_TRUE, mirrorX == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeClearFaceMesh(
+    JNIEnv* /*env*/, jobject /*thiz*/) {
+    VulkanFaceMeshState::instance().clearMesh();
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeUpdateFaceMeshPbr(
+    JNIEnv* /*env*/, jobject /*thiz*/, jfloat metallic, jfloat roughness,
+    jfloat sparkleStrength, jfloat opacity, jfloat sparkleUvScale) {
+    VulkanFaceMeshState::instance().updatePbrParams(
+        metallic, roughness, sparkleStrength, opacity, sparkleUvScale);
+}
+
+static bool copyRgbaBitmapToState(JNIEnv* env, jobject bitmap, bool isAlbedo) {
+    if (!bitmap) return false;
+    AndroidBitmapInfo info{};
+    if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS) {
+        return false;
+    }
+    if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width == 0 || info.height == 0) {
+        return false;
+    }
+    void* pixels = nullptr;
+    if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) {
+        return false;
+    }
+    const uint32_t rowBytes = info.width * 4u;
+    std::vector<uint8_t> packed;
+    const uint8_t* uploadPtr = static_cast<const uint8_t*>(pixels);
+    if (info.stride != rowBytes) {
+        packed.resize(static_cast<size_t>(rowBytes) * static_cast<size_t>(info.height));
+        for (uint32_t y = 0; y < info.height; ++y) {
+            std::memcpy(packed.data() + static_cast<size_t>(y) * rowBytes,
+                        static_cast<const uint8_t*>(pixels) + static_cast<size_t>(y) * info.stride,
+                        rowBytes);
+        }
+        uploadPtr = packed.data();
+    }
+    if (isAlbedo) {
+        VulkanFaceMeshState::instance().updateAlbedoRgba(uploadPtr, info.width, info.height);
+    } else {
+        VulkanFaceMeshState::instance().updateNormalMapRgba(uploadPtr, info.width, info.height);
+    }
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return true;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeUpdateFacePaintAlbedoBitmap(
+    JNIEnv* env, jobject /*thiz*/, jobject bitmap) {
+    return copyRgbaBitmapToState(env, bitmap, /*isAlbedo=*/true) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeUpdateFacePaintNormalBitmap(
+    JNIEnv* env, jobject /*thiz*/, jobject bitmap) {
+    return copyRgbaBitmapToState(env, bitmap, /*isAlbedo=*/false) ? JNI_TRUE : JNI_FALSE;
 }
 
 }  // extern "C"
