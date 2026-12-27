@@ -285,6 +285,65 @@ object NativeVisionBridge {
         if (isNativeLoaded) nativeResetPipelineStats()
     }
 
+    // --- Arch-generic C++20 CPU SIMD Optical Flow + NCC Tracker ---
+    fun createCpuTracker(): Long =
+        if (isNativeLoaded) nativeCreateCpuTracker() else 0L
+
+    fun destroyCpuTracker(handle: Long) {
+        if (isNativeLoaded && handle != 0L) nativeDestroyCpuTracker(handle)
+    }
+
+    fun resetCpuTracker(handle: Long) {
+        if (isNativeLoaded && handle != 0L) nativeResetCpuTracker(handle)
+    }
+
+    fun packDetectionsForTracker(detections: List<Recognition>): FloatArray {
+        val count = detections.size
+        if (count == 0) return FloatArray(0)
+        val out = FloatArray(count * DETECTION_STRIDE)
+        for (i in 0 until count) {
+            val det = detections[i]
+            val base = i * DETECTION_STRIDE
+            out[base + 0] = det.location.left
+            out[base + 1] = det.location.top
+            out[base + 2] = det.location.right
+            out[base + 3] = det.location.bottom
+            out[base + 4] = det.confidence
+            out[base + 5] = 0f
+            val lmCount = det.landmark.size.coerceAtMost(6)
+            out[base + 6] = lmCount.toFloat()
+            for (k in 0 until lmCount) {
+                out[base + 7 + k * 2] = det.landmark[k].x
+                out[base + 8 + k * 2] = det.landmark[k].y
+            }
+        }
+        return out
+    }
+
+    fun setTrackerDetectionsAhwb(
+        handle: Long,
+        rgbaHb: HardwareBuffer,
+        detections: List<Recognition>,
+        timestampNs: Long
+    ) {
+        if (!isNativeLoaded || handle == 0L) return
+        nativeSetTrackerDetectionsAhwb(handle, rgbaHb, packDetectionsForTracker(detections), timestampNs)
+    }
+
+    fun trackFacesAhwb(
+        handle: Long,
+        rgbaHb: HardwareBuffer,
+        timestampNs: Long,
+        labels: List<String> = emptyList(),
+        defaultTitle: String = ""
+    ): List<Recognition> {
+        if (!isNativeLoaded || handle == 0L) return emptyList()
+        return unpackDetections(nativeTrackFacesAhwb(handle, rgbaHb, timestampNs), labels, defaultTitle)
+    }
+
+    fun benchmarkSimdKernels(iterations: Int = 2000): FloatArray =
+        if (isNativeLoaded) nativeBenchmarkSimdKernels(iterations) else FloatArray(0)
+
     const val STAGE_ACQUIRE_AHWB = 0
     const val STAGE_YUV_TO_RGBA = 1
     const val STAGE_PREPROCESS_BLOB = 2
@@ -364,4 +423,22 @@ object NativeVisionBridge {
     private external fun nativeRecordStageTiming(stageId: Int, cpuMs: Float, gpuMs: Float)
     private external fun nativeGetPipelineStats(): FloatArray
     private external fun nativeResetPipelineStats()
+
+    private external fun nativeCreateCpuTracker(): Long
+    private external fun nativeDestroyCpuTracker(handle: Long)
+    private external fun nativeResetCpuTracker(handle: Long)
+    private external fun nativeSetTrackerDetectionsAhwb(
+        handle: Long,
+        rgbaHb: HardwareBuffer,
+        packedDetections: FloatArray,
+        timestampNs: Long
+    )
+
+    private external fun nativeTrackFacesAhwb(
+        handle: Long,
+        rgbaHb: HardwareBuffer,
+        timestampNs: Long
+    ): FloatArray?
+
+    private external fun nativeBenchmarkSimdKernels(iterations: Int): FloatArray
 }

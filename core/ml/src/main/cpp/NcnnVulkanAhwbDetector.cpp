@@ -5,8 +5,10 @@
 #include <command.h>
 #include <cpu.h>
 #include <gpu.h>
+#include <layer.h>
 #include <mat.h>
 #include <net.h>
+#include <paramdict.h>
 #include <pipeline.h>
 
 #include <algorithm>
@@ -20,6 +22,14 @@ struct NcnnVulkanAhwbDetector::Impl {
     ncnn::Net net;
     bool loaded = false;
     bool usingVulkan = false;
+#if NCNN_VULKAN
+    ncnn::Layer* padLayer = nullptr;
+    ncnn::Layer* subLayer = nullptr;
+    ncnn::Layer* mulLayer = nullptr;
+    int cachedWpad = -1;
+    int cachedHpad = -1;
+    bool preprocReady = false;
+#endif
 };
 
 namespace {
@@ -154,6 +164,21 @@ NcnnVulkanAhwbDetector::~NcnnVulkanAhwbDetector() {
 void NcnnVulkanAhwbDetector::close() {
     if (!impl_) return;
     std::lock_guard<std::mutex> lock(impl_->mutex);
+#if NCNN_VULKAN
+    auto releaseLayer = [&](ncnn::Layer*& layer) {
+        if (layer != nullptr) {
+            layer->destroy_pipeline(impl_->net.opt);
+            delete layer;
+            layer = nullptr;
+        }
+    };
+    releaseLayer(impl_->padLayer);
+    releaseLayer(impl_->subLayer);
+    releaseLayer(impl_->mulLayer);
+    impl_->cachedWpad = -1;
+    impl_->cachedHpad = -1;
+    impl_->preprocReady = false;
+#endif
     impl_->net.clear();
     impl_->loaded = false;
     impl_->usingVulkan = false;
@@ -226,84 +251,14 @@ std::vector<DetectionResult> NcnnVulkanAhwbDetector::detectFromAhwb(
     if (w > h) {
         scale = static_cast<float>(kTargetSize) / static_cast<float>(w);
         w = kTargetSize;
-        h = std::max(1, static_cast<int>(static_cast<float>(srcH) * scale));
+        h = std::max(4, (static_cast<int>(static_cast<float>(srcH) * scale) + 3) & ~3);
     } else {
         scale = static_cast<float>(kTargetSize) / static_cast<float>(h);
         h = kTargetSize;
-        w = std::max(1, static_cast<int>(static_cast<float>(srcW) * scale));
+        w = std::max(4, (static_cast<int>(static_cast<float>(srcW) * scale) + 3) & ~3);
     }
     const int wpad = (w + 31) / 32 * 32 - w;
     const int hpad = (h + 31) / 32 * 32 - h;
-
-    ncnn::Mat in;
-    bool importedViaVulkan = false;
-
-#if NCNN_VULKAN
-    if (impl_->usingVulkan && ncnn::get_gpu_count() > 0) {
-        ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device();
-        if (vkdev != nullptr) {
-            ncnn::VkAndroidHardwareBufferImageAllocator ahbAlloc(vkdev, rgbaAhwb);
-            if (ahbAlloc.init() == 0) {
-                ncnn::VkImageMat vkSrc = ncnn::VkImageMat::from_android_hardware_buffer(&ahbAlloc);
-                ncnn::ImportAndroidHardwareBufferPipeline importPipe(vkdev);
-                ncnn::Option opt = impl_->net.opt;
-                if (importPipe.create(&ahbAlloc, ncnn::Mat::PIXEL_RGB, /*rotate_from=*/1, w, h, opt) == 0) {
-                    ncnn::VkAllocator* blobAlloc = vkdev->acquire_blob_allocator();
-                    ncnn::VkMat vkDst;
-                    vkDst.create(w, h, 3, sizeof(float), blobAlloc);
-                    ncnn::VkCompute cmd(vkdev);
-                    cmd.record_import_android_hardware_buffer(&importPipe, vkSrc, vkDst);
-                    cmd.record_download(vkDst, in, opt);
-                    if (cmd.submit_and_wait() == 0 && !in.empty()) {
-                        importedViaVulkan = true;
-                    }
-                    vkdev->reclaim_blob_allocator(blobAlloc);
-                    importPipe.destroy();
-                }
-            }
-        }
-    }
-#endif
-
-    if (!importedViaVulkan) {
-        if (desc.format != AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM) {
-            return {};
-        }
-        void* ptr = nullptr;
-        if (AHardwareBuffer_lock(rgbaAhwb, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &ptr) != 0 ||
-            !ptr) {
-            return {};
-        }
-        const int strideBytes = static_cast<int>(desc.stride) * 4;
-        if (static_cast<int>(desc.stride) == srcW) {
-            in = ncnn::Mat::from_pixels_resize(
-                reinterpret_cast<const unsigned char*>(ptr),
-                ncnn::Mat::PIXEL_RGBA2RGB, srcW, srcH, w, h);
-        } else {
-            std::vector<unsigned char> packed(static_cast<size_t>(srcW) * srcH * 4u);
-            const auto* srcBytes = reinterpret_cast<const unsigned char*>(ptr);
-            for (int row = 0; row < srcH; ++row) {
-                std::copy_n(srcBytes + static_cast<size_t>(row) * strideBytes,
-                            static_cast<size_t>(srcW) * 4u,
-                            packed.data() + static_cast<size_t>(row) * srcW * 4u);
-            }
-            in = ncnn::Mat::from_pixels_resize(
-                packed.data(), ncnn::Mat::PIXEL_RGBA2RGB, srcW, srcH, w, h);
-        }
-        AHardwareBuffer_unlock(rgbaAhwb, nullptr);
-    }
-
-    ncnn::Mat inPad;
-    ncnn::copy_make_border(
-        in, inPad, hpad / 2, hpad - hpad / 2, wpad / 2, wpad - wpad / 2,
-        ncnn::BORDER_CONSTANT, 0.0f);
-
-    const float meanVals[3] = {127.5f, 127.5f, 127.5f};
-    const float normVals[3] = {1.0f / 128.0f, 1.0f / 128.0f, 1.0f / 128.0f};
-    inPad.substract_mean_normalize(meanVals, normVals);
-
-    ncnn::Extractor ex = impl_->net.create_extractor();
-    ex.input("input.1", inPad);
 
     std::vector<ScrfdProposal> proposals;
     const float scales[2] = {1.0f, 2.0f};
@@ -319,14 +274,155 @@ std::vector<DetectionResult> NcnnVulkanAhwbDetector::detectFromAhwb(
         {"score_16", "bbox_16", "kps_16", 64, 16},
         {"score_32", "bbox_32", "kps_32", 256, 32},
     };
-    for (const auto& lv : levels) {
-        ncnn::Mat scoreBlob, bboxBlob, kpsBlob;
-        ex.extract(lv.score, scoreBlob);
-        ex.extract(lv.bbox, bboxBlob);
-        ex.extract(lv.kps, kpsBlob);
-        ncnn::Mat anchors = generateAnchors(lv.baseSize, scales, 2);
-        generateProposals(anchors, lv.stride, scoreBlob, bboxBlob, kpsBlob, probThreshold, proposals);
+
+#if NCNN_VULKAN
+    if (!impl_->usingVulkan || ncnn::get_gpu_count() <= 0) {
+        VV_LOGW("NcnnVulkanAhwbDetector skipping AHWB frame: Vulkan unavailable (AHardwareBuffer_lock removed)");
+        return {};
     }
+    ncnn::VulkanDevice* vkdev = ncnn::get_gpu_device();
+    if (vkdev == nullptr) {
+        return {};
+    }
+
+    ncnn::Option opt = impl_->net.opt;
+    opt.use_vulkan_compute = true;
+
+    // Lazily build/update GPU Padding + BinaryOp(SUB/MUL) layers for exact on-device normalization.
+    if (!impl_->preprocReady || impl_->cachedWpad != wpad || impl_->cachedHpad != hpad) {
+        auto resetLayer = [&](ncnn::Layer*& layer) {
+            if (layer != nullptr) {
+                layer->destroy_pipeline(opt);
+                delete layer;
+                layer = nullptr;
+            }
+        };
+        resetLayer(impl_->padLayer);
+        resetLayer(impl_->subLayer);
+        resetLayer(impl_->mulLayer);
+
+        impl_->padLayer = ncnn::create_layer_vulkan("Padding");
+        impl_->subLayer = ncnn::create_layer_vulkan("BinaryOp");
+        impl_->mulLayer = ncnn::create_layer_vulkan("BinaryOp");
+        if (impl_->padLayer && impl_->subLayer && impl_->mulLayer) {
+            impl_->padLayer->vkdev = vkdev;
+            impl_->subLayer->vkdev = vkdev;
+            impl_->mulLayer->vkdev = vkdev;
+
+            ncnn::ParamDict padPd;
+            padPd.set(0, hpad / 2);          // top
+            padPd.set(1, hpad - hpad / 2);   // bottom
+            padPd.set(2, wpad / 2);          // left
+            padPd.set(3, wpad - wpad / 2);   // right
+            padPd.set(4, 0);                 // BORDER_CONSTANT
+            padPd.set(5, 127.5f);            // becomes 0.0f after (x - 127.5) / 128
+
+            ncnn::ParamDict subPd;
+            subPd.set(0, 1);                 // Operation_SUB
+            subPd.set(1, 1);                 // with_scalar
+            subPd.set(2, 127.5f);
+
+            ncnn::ParamDict mulPd;
+            mulPd.set(0, 2);                 // Operation_MUL
+            mulPd.set(1, 1);                 // with_scalar
+            mulPd.set(2, 1.0f / 128.0f);
+
+            const bool ok =
+                impl_->padLayer->load_param(padPd) == 0 && impl_->padLayer->create_pipeline(opt) == 0 &&
+                impl_->subLayer->load_param(subPd) == 0 && impl_->subLayer->create_pipeline(opt) == 0 &&
+                impl_->mulLayer->load_param(mulPd) == 0 && impl_->mulLayer->create_pipeline(opt) == 0;
+            if (!ok) {
+                resetLayer(impl_->padLayer);
+                resetLayer(impl_->subLayer);
+                resetLayer(impl_->mulLayer);
+                VV_LOGE("NcnnVulkanAhwbDetector failed to initialize GPU preprocessing pipelines");
+                return {};
+            }
+            impl_->cachedWpad = wpad;
+            impl_->cachedHpad = hpad;
+            impl_->preprocReady = true;
+        } else {
+            resetLayer(impl_->padLayer);
+            resetLayer(impl_->subLayer);
+            resetLayer(impl_->mulLayer);
+            return {};
+        }
+    }
+
+    ncnn::VkAndroidHardwareBufferImageAllocator ahbAlloc(vkdev, rgbaAhwb);
+    if (ahbAlloc.init() != 0) {
+        VV_LOGW("NcnnVulkanAhwbDetector VkAndroidHardwareBufferImageAllocator init failed");
+        return {};
+    }
+    ncnn::VkImageMat vkSrc = ncnn::VkImageMat::from_android_hardware_buffer(&ahbAlloc);
+    ncnn::ImportAndroidHardwareBufferPipeline importPipe(vkdev);
+    if (importPipe.create(&ahbAlloc, ncnn::Mat::PIXEL_RGB, /*rotate_from=*/1, w, h, opt) != 0) {
+        VV_LOGW("NcnnVulkanAhwbDetector ImportAndroidHardwareBufferPipeline create failed");
+        return {};
+    }
+
+    ncnn::VkAllocator* blobAlloc = vkdev->acquire_blob_allocator();
+    ncnn::VkAllocator* stagingAlloc = vkdev->acquire_staging_allocator();
+    opt.blob_vkallocator = blobAlloc;
+    opt.workspace_vkallocator = blobAlloc;
+    opt.staging_vkallocator = stagingAlloc;
+
+    const size_t elemSize =
+        (vkdev->info.support_fp16_storage() && opt.use_fp16_storage) ? 2u : 4u;
+
+    ncnn::VkMat vkRgb;
+    vkRgb.create(w, h, 3, elemSize, /*elempack=*/1, blobAlloc);
+    ncnn::VkMat vkPad;
+
+    ncnn::VkCompute cmd(vkdev);
+    cmd.record_import_android_hardware_buffer(&importPipe, vkSrc, vkRgb);
+    if (impl_->padLayer->forward(vkRgb, vkPad, cmd, opt) != 0 ||
+        impl_->subLayer->forward_inplace(vkPad, cmd, opt) != 0 ||
+        impl_->mulLayer->forward_inplace(vkPad, cmd, opt) != 0) {
+        importPipe.destroy();
+        vkdev->reclaim_blob_allocator(blobAlloc);
+        vkdev->reclaim_staging_allocator(stagingAlloc);
+        return {};
+    }
+
+    // Zero-copy GPU-resident input: never downloads image pixels to CPU and never locks AHWB.
+    ncnn::Extractor ex = impl_->net.create_extractor();
+    ex.input("input.1", vkPad);
+
+    ncnn::Mat scoreBlobs[3];
+    ncnn::Mat bboxBlobs[3];
+    ncnn::Mat kpsBlobs[3];
+    for (int li = 0; li < 3; ++li) {
+        ncnn::VkMat vkScore, vkBbox, vkKps;
+        ex.extract(levels[li].score, vkScore, cmd);
+        ex.extract(levels[li].bbox, vkBbox, cmd);
+        ex.extract(levels[li].kps, vkKps, cmd);
+        if (!vkScore.empty()) cmd.record_download(vkScore, scoreBlobs[li], opt);
+        if (!vkBbox.empty()) cmd.record_download(vkBbox, bboxBlobs[li], opt);
+        if (!vkKps.empty()) cmd.record_download(vkKps, kpsBlobs[li], opt);
+    }
+
+    const int submitRes = cmd.submit_and_wait();
+    importPipe.destroy();
+    vkdev->reclaim_blob_allocator(blobAlloc);
+    vkdev->reclaim_staging_allocator(stagingAlloc);
+    if (submitRes != 0) {
+        VV_LOGW("NcnnVulkanAhwbDetector Vulkan submit_and_wait failed (%d)", submitRes);
+        return {};
+    }
+
+    for (int li = 0; li < 3; ++li) {
+        ncnn::Mat anchors = generateAnchors(levels[li].baseSize, scales, 2);
+        generateProposals(anchors, levels[li].stride,
+                          scoreBlobs[li], bboxBlobs[li], kpsBlobs[li], probThreshold, proposals);
+    }
+#else
+    (void)probThreshold;
+    (void)levels;
+    (void)scales;
+    VV_LOGW("NcnnVulkanAhwbDetector built without NCNN_VULKAN; AHardwareBuffer_lock path disabled");
+    return {};
+#endif
 
     std::vector<int> picked;
     nmsProposals(proposals, nmsThreshold, picked);

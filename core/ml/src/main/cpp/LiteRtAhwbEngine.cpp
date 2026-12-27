@@ -3,11 +3,15 @@
 
 #include "litert/c/litert_environment_options.h"
 #include "litert/c/litert_event.h"
+#include "litert/c/litert_opaque_options.h"
 #include "litert/c/litert_options.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <sstream>
+#include <thread>
 #include <unistd.h>
 
 namespace vulkan_vision {
@@ -23,6 +27,60 @@ LiteRtEnvOption makeStringEnvOption(LiteRtEnvOptionTag tag, const char* value) {
     any.type = kLiteRtAnyTypeString;
     any.str_value = value;
     return LiteRtEnvOption{tag, any};
+}
+
+int selectBigCoreThreadCount() {
+    const unsigned int hw = std::thread::hardware_concurrency();
+    if (hw <= 2) return 2;
+    return static_cast<int>(std::clamp(hw / 2u, 2u, 4u));
+}
+
+bool isValidTomlValueString(const std::string& s) {
+    return !s.empty() && s.find('"') == std::string::npos &&
+           s.find('\n') == std::string::npos && s.find('\r') == std::string::npos;
+}
+
+std::string sanitizeCacheStem(const char* assetName) {
+    std::string out;
+    if (!assetName) return "model";
+    for (const char* p = assetName; *p != '\0'; ++p) {
+        const unsigned char c = static_cast<unsigned char>(*p);
+        out.push_back((std::isalnum(c) || c == '_' || c == '-') ? static_cast<char>(c) : '_');
+    }
+    return out.empty() ? "model" : out;
+}
+
+// Encodes LiteRT 2.5.0 CPU SIMD delegate options (identifier "xnnpack" per litert_cpu_options.cc).
+// Enables YNNPACK ahead of XNNPACK when compiled into libLiteRt.so (litert-ynnpack:2.5.0)
+// and pins thread count to big cores with persistent XNNPACK weight caching.
+bool attachCpuSimdOptions(LiteRtOptions options, const char* assetName,
+                          const std::string& cacheDir, int numThreads) {
+    std::ostringstream oss;
+    oss << "kernel_mode = \"delegate\"\n"
+        << "enable_ynnpack = true\n"
+        << "num_threads = " << numThreads << "\n";
+    if (isValidTomlValueString(cacheDir)) {
+        const std::string cachePath = cacheDir + "/xnnpack_" + sanitizeCacheStem(assetName) + ".cache";
+        if (isValidTomlValueString(cachePath)) {
+            oss << "weight_cache_file_path = \"" << cachePath << "\"\n";
+        }
+    }
+    const std::string payloadStr = oss.str();
+    char* payload = static_cast<char*>(std::malloc(payloadStr.size() + 1));
+    if (!payload) return false;
+    std::memcpy(payload, payloadStr.c_str(), payloadStr.size() + 1);
+
+    LiteRtOpaqueOptions opaque = nullptr;
+    if (LiteRtCreateOpaqueOptions("xnnpack", payload, &std::free, &opaque) != kLiteRtStatusOk ||
+        !opaque) {
+        std::free(payload);
+        return false;
+    }
+    if (LiteRtAddOpaqueOptions(options, opaque) != kLiteRtStatusOk) {
+        LiteRtDestroyOpaqueOptions(opaque);
+        return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -158,12 +216,19 @@ bool LiteRtAhwbEngine::loadFromAsset(
         return false;
     }
 
+    const int cpuThreads = selectBigCoreThreadCount();
     auto tryCompile = [&](LiteRtHwAcceleratorSet accelSet) -> LiteRtStatus {
         LiteRtOptions options = nullptr;
         if (LiteRtCreateOptions(&options) != kLiteRtStatusOk) {
             return kLiteRtStatusErrorMemoryAllocationFailure;
         }
         LiteRtSetOptionsHardwareAccelerators(options, accelSet);
+        if ((accelSet & kLiteRtHwAcceleratorCpu) != 0) {
+            if (attachCpuSimdOptions(options, assetName, cacheDirCopy, cpuThreads)) {
+                VV_LOGI("Configured LiteRT CPU SIMD options (XNNPACK+YNNPACK, threads=%d) for %s",
+                        cpuThreads, assetName);
+            }
+        }
         const LiteRtStatus st = LiteRtCreateCompiledModel(env_, model_, options, &compiledModel_);
         LiteRtDestroyOptions(options);
         return st;

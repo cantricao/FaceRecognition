@@ -105,6 +105,7 @@ add_library(vulkan_vision_jni SHARED
     PostProcessor.cpp
     VulkanCameraRenderer.cpp
     VulkanVisionJni.cpp
+    tracking/CpuSimdObjectTracker.cpp
     ${GENERATED_SHADER_HEADERS})
 
 add_dependencies(vulkan_vision_jni vulkan_shaders)
@@ -114,6 +115,7 @@ set_target_properties(vulkan_vision_jni PROPERTIES
 
 target_include_directories(vulkan_vision_jni PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tracking"
     "${SHADER_OUT_DIR}"
     "${LITERT_CC_SDK_DIR}")
 

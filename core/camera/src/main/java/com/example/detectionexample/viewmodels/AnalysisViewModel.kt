@@ -26,6 +26,7 @@ import com.example.detectionexample.repository.TrackedObjectRepository
 import com.example.detectionexample.telemetry.PipelineBenchmarkAdvisor
 import com.example.detectionexample.telemetry.PipelineTelemetrySnapshot
 import com.example.detectionexample.telemetry.ThermalMonitor
+import com.example.detectionexample.tracking.HybridFaceTracker
 import com.example.detectionexample.vulkan.NativeVisionBridge
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ class AnalysisViewModel @Inject constructor(
     private val _telemetryState = MutableStateFlow(PipelineTelemetrySnapshot())
     val telemetryState: StateFlow<PipelineTelemetrySnapshot> = _telemetryState.asStateFlow()
     private val profiledFrameCount = AtomicLong(0L)
+    private val hybridFaceTracker = HybridFaceTracker()
 
     private var modelFilename = ModelConfig.DETECTOR_DEFAULT_MODEL
 
@@ -195,6 +197,7 @@ class AnalysisViewModel @Inject constructor(
 
     fun setModelName(filename: String) {
         modelFilename = filename
+        hybridFaceTracker.reset()
         viewModelScope.launch(Dispatchers.Default) {
             tfliteRepository.setFileModelName(filename)
             recognizedPersonRepository.clear()
@@ -202,12 +205,14 @@ class AnalysisViewModel @Inject constructor(
     }
 
     fun setModelDevice(name: String) {
+        hybridFaceTracker.reset()
         viewModelScope.launch(Dispatchers.Default) {
             tfliteRepository.setModelDevice(name)
         }
     }
 
     override fun onCleared() {
+        hybridFaceTracker.close()
         if (::processingBitmap.isInitialized && !processingBitmap.isRecycled &&
             processingBitmap.config != Bitmap.Config.HARDWARE
         ) {
@@ -291,6 +296,46 @@ class AnalysisViewModel @Inject constructor(
                 (System.nanoTime() - acqStartNs) * 1e-6f
             )
             if (hwBuffer != null) {
+                // Fast Detect-then-Track path: run arch-generic C++20 SIMD optical flow between detector frames
+                if (!hybridFaceTracker.shouldRunDetection()) {
+                    val uprightTrackHb = NativeVisionBridge.convertCameraAhwbToRgba(
+                        hwBuffer,
+                        rotationDegrees,
+                        false
+                    )
+                    if (uprightTrackHb != null) {
+                        val tracked = traceSection("CameraX:CpuSimdOpticalFlowTrack") {
+                            hybridFaceTracker.tryTrack(uprightTrackHb, frameStartNs)
+                        }
+                        if (tracked != null) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val colorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
+                                Bitmap.wrapHardwareBuffer(uprightTrackHb, colorSpace)?.let { wrapped ->
+                                    processingBitmap = wrapped
+                                }
+                            }
+                            lastFrameWidth = uprightTrackHb.width.toFloat()
+                            lastFrameHeight = uprightTrackHb.height.toFloat()
+                            observeTrackedObject(
+                                timestamp = System.currentTimeMillis(),
+                                isRecognizedFace = false,
+                                result = MutableStateFlow(tracked)
+                            )
+                            hwBuffer.close()
+                            imageProxy.close()
+                            NativeVisionBridge.recordStageTiming(
+                                NativeVisionBridge.STAGE_TOTAL_END_TO_END,
+                                (System.nanoTime() - frameStartNs) * 1e-6f
+                            )
+                            maybeRefreshTelemetry()
+                            isAnalyzing.set(false)
+                            return@Analyzer
+                        } else {
+                            uprightTrackHb.close()
+                        }
+                    }
+                }
+
                 val detectionResult = try {
                     traceSection("CameraX:VulkanZeroCopyAhwb") {
                         tfliteRepository.detectInHardwareBuffer(
@@ -305,10 +350,17 @@ class AnalysisViewModel @Inject constructor(
                 }
                 if (detectionResult != null) {
                     val uprightHb = detectionResult.first
-                    if (uprightHb != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val colorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
-                        Bitmap.wrapHardwareBuffer(uprightHb, colorSpace)?.let { wrapped ->
-                            processingBitmap = wrapped
+                    if (uprightHb != null) {
+                        hybridFaceTracker.onDetectionResults(
+                            uprightHb,
+                            detectionResult.second,
+                            frameStartNs
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val colorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
+                            Bitmap.wrapHardwareBuffer(uprightHb, colorSpace)?.let { wrapped ->
+                                processingBitmap = wrapped
+                            }
                         }
                     }
                     NativeVisionBridge.recordStageTiming(

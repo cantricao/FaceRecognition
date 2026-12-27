@@ -12,6 +12,7 @@
 #include "VulkanCameraRenderer.h"
 #include "VulkanContext.h"
 #include "VulkanOverlayState.h"
+#include "tracking/CpuSimdObjectTracker.h"
 
 #include <chrono>
 #include <cstring>
@@ -429,6 +430,119 @@ JNIEXPORT void JNICALL
 Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeResetPipelineStats(
     JNIEnv* /*env*/, jobject /*thiz*/) {
     VulkanContext::instance().resetStageStats();
+}
+
+// --- Arch-generic C++20 CPU SIMD Optical Flow + NCC Tracker ---
+
+JNIEXPORT jlong JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeCreateCpuTracker(
+    JNIEnv* /*env*/, jobject /*thiz*/) {
+    return reinterpret_cast<jlong>(new simd_tracking::CpuSimdObjectTracker());
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeDestroyCpuTracker(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    delete reinterpret_cast<simd_tracking::CpuSimdObjectTracker*>(handle);
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeResetCpuTracker(
+    JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    auto* tracker = reinterpret_cast<simd_tracking::CpuSimdObjectTracker*>(handle);
+    if (tracker) tracker->reset();
+}
+
+JNIEXPORT void JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeSetTrackerDetectionsAhwb(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jobject rgbaHb,
+    jfloatArray packedDetections, jlong timestampNs) {
+    auto* tracker = reinterpret_cast<simd_tracking::CpuSimdObjectTracker*>(handle);
+    if (!tracker || !rgbaHb || !packedDetections) return;
+    AHardwareBuffer* rgba = AHardwareBuffer_fromHardwareBuffer(env, rgbaHb);
+    if (!rgba) return;
+
+    constexpr int kStride = 19;
+    const jsize len = env->GetArrayLength(packedDetections);
+    const int count = len / kStride;
+    std::vector<float> raw(static_cast<size_t>(count) * kStride);
+    if (count > 0) {
+        env->GetFloatArrayRegion(packedDetections, 0, count * kStride, raw.data());
+    }
+
+    std::vector<simd_tracking::TrackedFaceBox> boxes;
+    boxes.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        const float* p = raw.data() + i * kStride;
+        simd_tracking::TrackedFaceBox b{};
+        b.id = i + 1;
+        b.left = p[0];
+        b.top = p[1];
+        b.right = p[2];
+        b.bottom = p[3];
+        b.confidence = p[4];
+        b.labelIndex = static_cast<int>(p[5]);
+        b.landmarkCount = std::max(0, std::min(6, static_cast<int>(p[6])));
+        for (int k = 0; k < b.landmarkCount; ++k) {
+            b.landmarks[static_cast<size_t>(k)] = simd_tracking::Point2f{p[7 + k * 2], p[8 + k * 2]};
+        }
+        boxes.push_back(b);
+    }
+    tracker->setDetectionsFromRgbaAhwb(boxes, rgba, static_cast<int64_t>(timestampNs));
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeTrackFacesAhwb(
+    JNIEnv* env, jobject /*thiz*/, jlong handle, jobject rgbaHb, jlong timestampNs) {
+    auto* tracker = reinterpret_cast<simd_tracking::CpuSimdObjectTracker*>(handle);
+    if (!tracker || !rgbaHb) return nullptr;
+    AHardwareBuffer* rgba = AHardwareBuffer_fromHardwareBuffer(env, rgbaHb);
+    if (!rgba) return nullptr;
+
+    AHardwareBuffer_Desc desc{};
+    AHardwareBuffer_describe(rgba, &desc);
+
+    const auto trackStart = std::chrono::steady_clock::now();
+    const auto tracked = tracker->trackFromRgbaAhwb(rgba, static_cast<int64_t>(timestampNs));
+    const float trackMs = std::chrono::duration<float, std::milli>(
+        std::chrono::steady_clock::now() - trackStart).count();
+    VulkanContext::instance().recordStageSample(PipelineStage::POSTPROCESS, trackMs);
+
+    if (tracked.empty()) return nullptr;
+
+    std::vector<DetectionResult> dets;
+    dets.reserve(tracked.size());
+    for (const auto& t : tracked) {
+        DetectionResult d{};
+        d.left = t.left;
+        d.top = t.top;
+        d.right = t.right;
+        d.bottom = t.bottom;
+        d.confidence = t.confidence;
+        d.labelIndex = t.labelIndex;
+        d.landmarkCount = t.landmarkCount;
+        for (int k = 0; k < t.landmarkCount && k < 6; ++k) {
+            d.landmarks[k][0] = t.landmarks[static_cast<size_t>(k)].x;
+            d.landmarks[k][1] = t.landmarks[static_cast<size_t>(k)].y;
+        }
+        dets.push_back(d);
+    }
+    VulkanOverlayState::instance().updateFromDetections(
+        dets, static_cast<float>(desc.width), static_cast<float>(desc.height));
+    return toJFloatArray(env, PostProcessor::packDetections(dets));
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_example_detectionexample_vulkan_NativeVisionBridge_nativeBenchmarkSimdKernels(
+    JNIEnv* env, jobject /*thiz*/, jint iterations) {
+    const auto r = simd_tracking::CpuSimdObjectTracker::runSimdBenchmark(static_cast<int>(iterations));
+    std::vector<float> out = {
+        r.clangVectorMs,
+        r.autoVecScalarMs,
+        r.maxAbsDiff,
+        static_cast<float>(r.vectorExtensionEnabled)
+    };
+    return toJFloatArray(env, out);
 }
 
 }  // extern "C"
