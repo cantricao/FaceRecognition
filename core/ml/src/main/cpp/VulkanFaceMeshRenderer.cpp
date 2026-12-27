@@ -609,6 +609,19 @@ bool VulkanFaceMeshRenderer::recordPass(
         std::memcpy(pc.texTransform, meshToScreen16, sizeof(pc.texTransform));
     } else {
         setIdentity(pc.texTransform);
+        if (snap.imageWidth > 0 && snap.imageHeight > 0 && outW > 0 && outH > 0) {
+            const float imgAspect = static_cast<float>(snap.imageWidth) / static_cast<float>(snap.imageHeight);
+            const float viewAspect = static_cast<float>(outW) / static_cast<float>(outH);
+            if (imgAspect > viewAspect) {
+                const float scaleX = imgAspect / viewAspect;
+                pc.texTransform[0] = scaleX;
+                pc.texTransform[12] = -(scaleX - 1.0f) * 0.5f;
+            } else if (viewAspect > imgAspect) {
+                const float scaleY = viewAspect / imgAspect;
+                pc.texTransform[5] = scaleY;
+                pc.texTransform[13] = -(scaleY - 1.0f) * 0.5f;
+            }
+        }
     }
     pc.pbrParams[0] = snap.pbr.metallic;
     pc.pbrParams[1] = snap.pbr.roughness;

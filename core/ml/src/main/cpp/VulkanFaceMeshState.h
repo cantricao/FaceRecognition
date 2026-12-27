@@ -21,6 +21,8 @@ struct FaceMeshSnapshot {
     bool active = false;
     bool hasMesh = false;
     bool mirrorX = false;
+    uint32_t imageWidth = 0;
+    uint32_t imageHeight = 0;
     std::array<float, kFaceMeshLandmarkCount * 3u> landmarks{};
     FaceMeshPbrParams pbr{};
     uint64_t meshVersion = 0;
@@ -45,7 +47,8 @@ class VulkanFaceMeshState {
 public:
     static VulkanFaceMeshState& instance();
 
-    void updateLandmarks(const float* xyz468, size_t floatCount, bool active, bool mirrorX);
+    void updateLandmarks(const float* xyz468, size_t floatCount, bool active, bool mirrorX,
+                         uint32_t imageWidth = 0, uint32_t imageHeight = 0);
     void clearMesh();
     void updatePbrParams(float metallic, float roughness, float sparkleStrength, float opacity,
                          float sparkleUvScale = 7.0f);
@@ -61,6 +64,8 @@ private:
     bool active_ = false;
     bool hasMesh_ = false;
     bool mirrorX_ = false;
+    uint32_t imageWidth_ = 0;
+    uint32_t imageHeight_ = 0;
     std::array<float, kFaceMeshLandmarkCount * 3u> landmarks_{};
     FaceMeshPbrParams pbr_{};
     uint64_t meshVersion_ = 0;

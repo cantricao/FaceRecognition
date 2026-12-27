@@ -137,7 +137,13 @@ class AnalysisViewModel @Inject constructor(
                 }
                 _faceMeshState.value = mesh
                 if (mesh != null && isFaceMeshEnabled) {
-                    NativeVisionBridge.updateFaceMesh(mesh.landmarks468, active = true, mirrorX = mirrorX)
+                    NativeVisionBridge.updateFaceMesh(
+                        xyz468 = mesh.landmarks468,
+                        active = true,
+                        mirrorX = mirrorX,
+                        imageWidth = mesh.imageWidth,
+                        imageHeight = mesh.imageHeight,
+                    )
                 } else {
                     NativeVisionBridge.clearFaceMesh()
                 }

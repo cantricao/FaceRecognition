@@ -3,6 +3,7 @@ package com.example.detectionexample.compose.camera
 import android.content.res.Configuration
 import android.net.Uri
 import androidx.annotation.StringRes
+import androidx.camera.core.CameraSelector
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
@@ -308,12 +309,13 @@ fun CameraPreview(
     ) {
         val facePaintState by facePaintViewModel.uiState.collectAsStateWithLifecycle()
         val faceMeshState = viewModel.faceMeshState.collectAsStateWithLifecycle()
+        val isFrontCamera = cameraState.cameraLens == CameraSelector.LENS_FACING_FRONT
 
-        LaunchedEffect(facePaintState.isPaintModeEnabled, facePaintState.use3dMeshPbr) {
+        LaunchedEffect(facePaintState.isPaintModeEnabled, facePaintState.use3dMeshPbr, isFrontCamera) {
             viewModel.setFaceMeshEnabled(
                 context = context,
                 enabled = facePaintState.isPaintModeEnabled && facePaintState.use3dMeshPbr,
-                mirrorX = false,
+                mirrorX = isFrontCamera,
             )
         }
 
@@ -327,6 +329,7 @@ fun CameraPreview(
                 trackedObjectsState = trackedObjectsState,
                 faceMeshState = faceMeshState,
                 viewModel = facePaintViewModel,
+                mirrorX = isFrontCamera,
                 onClose = { facePaintViewModel.togglePaintMode() },
                 modifier = Modifier.fillMaxSize(),
             )

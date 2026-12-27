@@ -11,10 +11,13 @@ VulkanFaceMeshState& VulkanFaceMeshState::instance() {
 }
 
 void VulkanFaceMeshState::updateLandmarks(
-    const float* xyz468, size_t floatCount, bool active, bool mirrorX) {
+    const float* xyz468, size_t floatCount, bool active, bool mirrorX,
+    uint32_t imageWidth, uint32_t imageHeight) {
     std::lock_guard<std::mutex> lock(mutex_);
     active_ = active;
     mirrorX_ = mirrorX;
+    imageWidth_ = imageWidth;
+    imageHeight_ = imageHeight;
     if (!xyz468 || floatCount < kFaceMeshLandmarkCount * 3u) {
         hasMesh_ = false;
         return;
@@ -28,6 +31,8 @@ void VulkanFaceMeshState::clearMesh() {
     std::lock_guard<std::mutex> lock(mutex_);
     active_ = false;
     hasMesh_ = false;
+    imageWidth_ = 0;
+    imageHeight_ = 0;
     ++meshVersion_;
 }
 
@@ -69,6 +74,8 @@ FaceMeshSnapshot VulkanFaceMeshState::snapshot() const {
     snap.active = active_;
     snap.hasMesh = hasMesh_;
     snap.mirrorX = mirrorX_;
+    snap.imageWidth = imageWidth_;
+    snap.imageHeight = imageHeight_;
     if (hasMesh_) {
         snap.landmarks = landmarks_;
     }

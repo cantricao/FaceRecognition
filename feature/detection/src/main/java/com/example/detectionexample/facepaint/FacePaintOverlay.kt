@@ -46,6 +46,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -98,6 +99,7 @@ fun FacePaintOverlay(
     viewModel: FacePaintViewModel,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    mirrorX: Boolean = false,
 ) {
     val context = LocalContext.current
     val textureStore = remember(context) { FacePaintTextureStore(context) }
@@ -118,11 +120,20 @@ fun FacePaintOverlay(
             CanvasStrokeRenderer.create(textureStore)
         }
 
-        // Dirty-only offscreen Ink -> Vulkan PBR albedo upload (never per camera frame).
-        LaunchedEffect(uiState.uvTextureVersion, uiState.spaceMode) {
-            if (uiState.use3dMeshPbr) {
-                uvTextureRenderer.renderAndUpload(uiState.uvStrokes)
+        // Dirty-only offscreen Ink -> Vulkan PBR albedo upload, throttled to ~60 Hz while dragging
+        // and flushed immediately when the drag ends / undo / redo / clear / UV pad finishes.
+        var isUvDragging by remember { mutableStateOf(false) }
+        var lastUvUploadMs by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(uiState.uvTextureVersion, uiState.spaceMode, isUvDragging) {
+            if (!uiState.use3dMeshPbr) return@LaunchedEffect
+            if (isUvDragging) {
+                val remaining = 16L - (android.os.SystemClock.elapsedRealtime() - lastUvUploadMs)
+                if (remaining > 0L) {
+                    kotlinx.coroutines.delay(remaining)
+                }
             }
+            uvTextureRenderer.renderAndUpload(uiState.uvStrokes)
+            lastUvUploadMs = android.os.SystemClock.elapsedRealtime()
         }
 
         var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -198,9 +209,10 @@ fun FacePaintOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .pointerInput(uiState.isEraserMode, canvasSize) {
+                            .pointerInput(uiState.isEraserMode, canvasSize, mirrorX) {
                                 detectDragGestures(
                                     onDragStart = { startOffset ->
+                                        isUvDragging = true
                                         val mesh = currentMesh ?: return@detectDragGestures
                                         val (nx, ny) = FaceMeshRaycaster.viewPixelToNormalized(
                                             sx = startOffset.x,
@@ -209,6 +221,7 @@ fun FacePaintOverlay(
                                             viewHeight = canvasSize.height.toFloat(),
                                             imageWidth = mesh.imageWidth.toFloat(),
                                             imageHeight = mesh.imageHeight.toFloat(),
+                                            mirrorX = mirrorX,
                                         )
                                         val hit = FaceMeshRaycaster.normalizedToUv(mesh, nx, ny)
                                         if (hit != null) {
@@ -221,10 +234,12 @@ fun FacePaintOverlay(
                                         }
                                     },
                                     onDragEnd = {
+                                        isUvDragging = false
                                         if (uiState.isEraserMode) viewModel.endErase()
                                         else viewModel.endUvRaycastStroke()
                                     },
                                     onDragCancel = {
+                                        isUvDragging = false
                                         if (uiState.isEraserMode) viewModel.endErase()
                                         else viewModel.endUvRaycastStroke()
                                     },
@@ -237,6 +252,7 @@ fun FacePaintOverlay(
                                             viewHeight = canvasSize.height.toFloat(),
                                             imageWidth = mesh.imageWidth.toFloat(),
                                             imageHeight = mesh.imageHeight.toFloat(),
+                                            mirrorX = mirrorX,
                                         )
                                         val hit = FaceMeshRaycaster.normalizedToUv(mesh, nx, ny)
                                         if (hit != null) {
