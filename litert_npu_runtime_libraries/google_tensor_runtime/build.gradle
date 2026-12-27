@@ -1,0 +1,12 @@
+plugins {
+    id 'com.android.dynamic-feature'
+}
+
+android {
+    namespace 'com.example.detectionexample.npu.tensor'
+}
+
+dependencies {
+    implementation project(':app')
+    implementation libs.litert.npu.runtime.google.tensor
+}

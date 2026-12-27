@@ -1,0 +1,11 @@
+plugins {
+    id 'com.android.dynamic-feature'
+}
+
+android {
+    namespace 'com.example.detectionexample.npu.samsung'
+}
+
+dependencies {
+    implementation project(':app')
+}

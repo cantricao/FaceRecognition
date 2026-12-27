@@ -120,6 +120,8 @@ abstract class TfliteDetectorHelper(
     private fun setupObjectDetector() {
         closeInternal()
         LiteRtEnvironment.initialize(context)
+        val resolvedModelName = com.example.detectionexample.litert.NpuModelSelector
+            .resolveAssetPath(context, modelName)
         val nativeDelegateMode = when (currentDelegate) {
             DeviceType.VULKAN -> NativeVisionBridge.DELEGATE_VULKAN
             DeviceType.NPU -> NativeVisionBridge.DELEGATE_NPU
@@ -128,7 +130,7 @@ abstract class TfliteDetectorHelper(
         if (nativeDelegateMode != null && NativeVisionBridge.ensureVulkanReady()) {
             nativeLiteRtHandle = NativeVisionBridge.createLiteRtEngine(
                 context.assets,
-                modelName,
+                resolvedModelName,
                 nativeDelegateMode
             )
             if (nativeLiteRtHandle != 0L) {
@@ -136,11 +138,14 @@ abstract class TfliteDetectorHelper(
                 Log.i(
                     TAG,
                     "Initialized LiteRT C++ AHardwareBuffer engine ($currentDelegate, " +
-                        "${LiteRtEnvironment.formatNpuStatusSummary()}) for $modelName [$summary]"
+                        "${LiteRtEnvironment.formatNpuStatusSummary()}) for $resolvedModelName [$summary]"
                 )
                 return
             }
-            Log.w(TAG, "Native $currentDelegate LiteRT engine unavailable for $modelName, falling back to LiteRT JVM")
+            Log.w(
+                TAG,
+                "Native $currentDelegate LiteRT engine unavailable for $resolvedModelName, falling back to LiteRT JVM"
+            )
         }
 
         val options = when (currentDelegate) {
@@ -167,11 +172,11 @@ abstract class TfliteDetectorHelper(
         }
 
         try {
-            Log.d(TAG, "Loading model: $modelName with delegate $currentDelegate")
+            Log.d(TAG, "Loading model: $resolvedModelName with delegate $currentDelegate")
             imageDetector = try {
                 CompiledModel.create(
                     context.assets,
-                    modelName,
+                    resolvedModelName,
                     options,
                     LiteRtEnvironment.environment
                 )
@@ -181,7 +186,7 @@ abstract class TfliteDetectorHelper(
                     traceSection("LiteRT:GPUFallbackToCPU") {
                         CompiledModel.create(
                             context.assets,
-                            modelName,
+                            resolvedModelName,
                             CompiledModel.Options(Accelerator.CPU).apply {
                                 cpuOptions = CompiledModel.CpuOptions(numThreads = numThreads)
                             },

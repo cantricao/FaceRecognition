@@ -1,0 +1,73 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
+
+plugins {
+    id 'com.android.dynamic-feature'
+}
+
+abstract class ExtractQnnLibsTask extends DefaultTask {
+    @InputFiles
+    abstract ConfigurableFileCollection getAarFiles()
+
+    @Input
+    abstract ListProperty<String> getWantedSoNames()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void extract() {
+        def outDir = outputDir.get().asFile
+        def abiDir = new File(outDir, 'arm64-v8a')
+        abiDir.deleteDir()
+        abiDir.mkdirs()
+
+        def aarFile = aarFiles.singleFile
+        new java.util.zip.ZipFile(aarFile).withCloseable { zf ->
+            wantedSoNames.get().each { soName ->
+                def entry = zf.getEntry("jni/arm64-v8a/${soName}")
+                if (entry == null) {
+                    throw new GradleException("Missing jni/arm64-v8a/${soName} in ${aarFile}")
+                }
+                def dest = new File(abiDir, soName)
+                zf.getInputStream(entry).withCloseable { ins ->
+                    dest.withOutputStream { os -> os << ins }
+                }
+            }
+        }
+    }
+}
+
+configurations {
+    qnnAar {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+
+def extractQnnTask = tasks.register('extractQnnLibs', ExtractQnnLibsTask) {
+    aarFiles.from(configurations.qnnAar)
+    wantedSoNames.set(['libQnnHtpV75Skel.so', 'libQnnHtpV75Stub.so'])
+}
+
+android {
+    namespace 'com.example.detectionexample.npu.qualcomm.v75'
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(extractQnnTask, { it.outputDir })
+    }
+}
+
+dependencies {
+    implementation project(':app')
+    qnnAar libs.qnn.runtime
+}

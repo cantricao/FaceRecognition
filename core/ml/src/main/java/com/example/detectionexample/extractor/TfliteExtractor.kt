@@ -51,6 +51,8 @@ open class TfliteExtractor(
     init {
         executor.submit {
             LiteRtEnvironment.initialize(context)
+            val resolvedModelPath = com.example.detectionexample.litert.NpuModelSelector
+                .resolveAssetPath(context, modelPath)
             val nativeDelegateMode = when (device) {
                 DeviceType.VULKAN -> NativeVisionBridge.DELEGATE_VULKAN
                 DeviceType.NPU -> NativeVisionBridge.DELEGATE_NPU
@@ -59,7 +61,7 @@ open class TfliteExtractor(
             if (nativeDelegateMode != null && NativeVisionBridge.ensureVulkanReady()) {
                 nativeLiteRtHandle = NativeVisionBridge.createLiteRtEngine(
                     context.assets,
-                    modelPath,
+                    resolvedModelPath,
                     nativeDelegateMode
                 )
                 if (nativeLiteRtHandle != 0L) {
@@ -67,7 +69,7 @@ open class TfliteExtractor(
                     Log.i(
                         TAG,
                         "Initialized native LiteRT AHardwareBuffer extractor ($device, " +
-                            "${LiteRtEnvironment.formatNpuStatusSummary()}) for $modelPath [$summary]"
+                            "${LiteRtEnvironment.formatNpuStatusSummary()}) for $resolvedModelPath [$summary]"
                     )
                     return@submit
                 }
@@ -99,7 +101,7 @@ open class TfliteExtractor(
                 model = try {
                     CompiledModel.create(
                         context.assets,
-                        modelPath,
+                        resolvedModelPath,
                         options,
                         LiteRtEnvironment.environment
                     )
@@ -109,7 +111,7 @@ open class TfliteExtractor(
                         traceSection("LiteRT:Extractor:GPUFallbackToCPU") {
                             CompiledModel.create(
                                 context.assets,
-                                modelPath,
+                                resolvedModelPath,
                                 CompiledModel.Options(Accelerator.CPU).apply {
                                     cpuOptions = CompiledModel.CpuOptions(numThreads = 4)
                                 },

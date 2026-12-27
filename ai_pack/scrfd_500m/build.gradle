@@ -1,0 +1,10 @@
+plugins {
+    id 'com.android.asset-pack'
+}
+
+assetPack {
+    packName = "scrfd_500m"
+    dynamicDelivery {
+        deliveryType = "install-time"
+    }
+}

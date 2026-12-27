@@ -3,6 +3,7 @@ package com.example.detectionexample.vulkan
 import com.example.detectionexample.config.DeviceType
 import com.example.detectionexample.config.ModelConfig
 import com.example.detectionexample.litert.LiteRtEnvironment
+import com.example.detectionexample.litert.NpuModelSelector
 import com.example.detectionexample.litert.NpuVendor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,6 +77,19 @@ class VulkanPipelineConfigTest {
         val summary = LiteRtEnvironment.formatNpuStatusSummary()
         assertTrue(summary.contains("tensor="))
         assertTrue(summary.contains("dispatchBundled="))
+    }
+
+    @Test
+    fun npuModelSelector_prefersAiPackAssetAndFallsBackToBase() {
+        val base = "scrfd500m_480x640_float32.tflite"
+        assertEquals(
+            "models/$base",
+            NpuModelSelector.resolveAssetPath(base) { it == "models/$base" }
+        )
+        assertEquals(
+            base,
+            NpuModelSelector.resolveAssetPath(base) { false }
+        )
     }
 
     @Test

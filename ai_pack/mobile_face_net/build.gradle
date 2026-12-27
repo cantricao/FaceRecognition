@@ -1,0 +1,10 @@
+plugins {
+    id 'com.android.asset-pack'
+}
+
+assetPack {
+    packName = "mobile_face_net"
+    dynamicDelivery {
+        deliveryType = "install-time"
+    }
+}

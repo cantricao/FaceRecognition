@@ -188,13 +188,9 @@ dependencies {
     implementation libs.litert
     implementation libs.litert.gpu
     implementation libs.litert.support
-    implementation libs.litert.npu.runtime.qualcomm
-    implementation libs.litert.npu.runtime.mediatek
-    implementation libs.litert.npu.runtime.google.tensor
-    implementation libs.qnn.runtime
-    // Samsung Exynos AI LiteCore (ENN) has no prebuilt Maven AAR yet in LiteRT 2.5.0.
-    // Drop a source-built arm64-v8a libLiteRtDispatch_Samsung.so into
-    // core/ml/src/main/jniLibs/arm64-v8a/ (see docs/samsung-npu-setup.md) to enable it.
+    // Vendor NPU runtime libraries (Qualcomm QAIRT/QNN 2.53.0, MediaTek NeuroPilot, Google Tensor,
+    // and optional Samsung Exynos AI LiteCore) are delivered per-SoC via Play Feature Delivery
+    // modules under :litert_npu_runtime_libraries:* so non-matching devices skip downloading them.
     litertAar libs.litert
     implementation libs.mlkit.face.detection
     implementation libs.opencv

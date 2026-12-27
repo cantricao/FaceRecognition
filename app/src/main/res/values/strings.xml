@@ -21,4 +21,17 @@
     <string name="sample_refresh_icon_button_label">Refresh</string>
     <string name="sample_no_data_text">No enrolled persons</string>
     <string name="sample_add_button_text">Enroll</string>
+
+    <!-- Play Feature Delivery NPU Runtime Module Titles -->
+    <string name="title_qualcomm_runtime_common">Qualcomm NPU Common Runtime</string>
+    <string name="title_qualcomm_runtime_htp_prepare">Qualcomm NPU JIT Prepare Runtime</string>
+    <string name="title_qualcomm_runtime_v68">Qualcomm Hexagon V68 Runtime (SM8350)</string>
+    <string name="title_qualcomm_runtime_v69">Qualcomm Hexagon V69 Runtime (SM8450/SM8475)</string>
+    <string name="title_qualcomm_runtime_v73">Qualcomm Hexagon V73 Runtime (SM8550)</string>
+    <string name="title_qualcomm_runtime_v75">Qualcomm Hexagon V75 Runtime (SM8650)</string>
+    <string name="title_qualcomm_runtime_v79">Qualcomm Hexagon V79 Runtime (SM8750)</string>
+    <string name="title_qualcomm_runtime_v81">Qualcomm Hexagon V81 Runtime (SM8850)</string>
+    <string name="title_mediatek_runtime_common">MediaTek NeuroPilot NPU Runtime</string>
+    <string name="title_google_tensor_runtime">Google Tensor TPU Runtime</string>
+    <string name="title_samsung_runtime">Samsung Exynos AI LiteCore Runtime</string>
 </resources>

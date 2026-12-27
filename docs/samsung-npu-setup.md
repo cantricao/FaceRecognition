@@ -36,14 +36,14 @@ cmake --build cmake_build_android_arm64 --target dispatch_api_samsung_so -j
 # Output: cmake_build_android_arm64/vendors/samsung/dispatch/libLiteRtDispatch_Samsung.so
 ```
 
-### 2. Chép thư viện vào Gradle project
+### 2. Chép thư viện vào Dynamic Feature module Samsung
 
 ```bash
-mkdir -p core/ml/src/main/jniLibs/arm64-v8a
-cp path/to/libLiteRtDispatch_Samsung.so core/ml/src/main/jniLibs/arm64-v8a/
+mkdir -p litert_npu_runtime_libraries/samsung_runtime/src/main/jniLibs/arm64-v8a
+cp path/to/libLiteRtDispatch_Samsung.so litert_npu_runtime_libraries/samsung_runtime/src/main/jniLibs/arm64-v8a/
 ```
 
-Android Gradle Plugin sẽ tự đóng gói file này vào APK/AAB. Ở runtime, [`LiteRtEnvironment.kt`](../core/ml/src/main/java/com/example/detectionexample/litert/LiteRtEnvironment.kt) tự kiểm tra `libLiteRtDispatch_Samsung.so` trong `nativeLibraryDir` và tự nhận diện `NpuVendor.SAMSUNG` nếu tồn tại (ngược lại sẽ ghi log và fallback GPU/CPU).
+Play Feature Delivery chỉ cài module `samsung_runtime` lên máy nhóm `Samsung_E9955` / `Samsung_E9965` (khai báo trong [`app/device_targeting_configuration.xml`](../app/device_targeting_configuration.xml)). Ở runtime, [`LiteRtEnvironment.kt`](../core/ml/src/main/java/com/example/detectionexample/litert/LiteRtEnvironment.kt) tự kiểm tra `libLiteRtDispatch_Samsung.so` trong `nativeLibraryDir` và tự nhận diện `NpuVendor.SAMSUNG` nếu tồn tại (ngược lại sẽ ghi log và fallback GPU/CPU).
 
 ### 3. Biên dịch model AOT cho Exynos 2500 (`E9955`) / Exynos 2600 (`E9965`)
 
