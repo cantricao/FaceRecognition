@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
@@ -89,6 +90,8 @@ import com.bumptech.glide.request.RequestOptions
 import com.example.detectionexample.compose.adaptive.FormFactorPreviews
 import com.example.detectionexample.config.OverlayViewConfig
 import com.example.detectionexample.core.ui.R
+import com.example.detectionexample.facepaint.FacePaintOverlay
+import com.example.detectionexample.facepaint.FacePaintViewModel
 import com.example.detectionexample.glide.GlideOverlayBitmapTransformation
 import com.example.detectionexample.ui.theme.DetectionExampleTheme
 import com.example.detectionexample.uistate.AnalysisState
@@ -124,7 +127,8 @@ private fun getExtensionNameRes(extension: Int): Int = when (extension) {
 fun CameraPreview(
     modifier: Modifier = Modifier,
     viewModel: AnalysisViewModel = hiltViewModel(),
-    cameraViewModel: CameraXViewModel = hiltViewModel()
+    cameraViewModel: CameraXViewModel = hiltViewModel(),
+    facePaintViewModel: FacePaintViewModel = hiltViewModel(),
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
@@ -282,6 +286,10 @@ fun CameraPreview(
                             showTelemetryInspector = !showTelemetryInspector
                             true
                         }
+                        Key.P -> {
+                            facePaintViewModel.togglePaintMode()
+                            true
+                        }
                         Key.Escape -> {
                             if (cameraState.isManualControlsVisible) {
                                 cameraViewModel.toggleManualControls()
@@ -298,12 +306,23 @@ fun CameraPreview(
             },
         contentAlignment = Alignment.Center
     ) {
+        val facePaintState by facePaintViewModel.uiState.collectAsStateWithLifecycle()
+
         AndroidView(
             factory = { previewView },
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Top Control Bar (Settings, Manual Controls & Telemetry toggle)
+        if (facePaintState.isPaintModeEnabled) {
+            FacePaintOverlay(
+                trackedObjectsState = trackedObjectsState,
+                viewModel = facePaintViewModel,
+                onClose = { facePaintViewModel.togglePaintMode() },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Top Control Bar (Face Paint, Settings, Manual Controls & Telemetry toggle)
         Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -312,6 +331,23 @@ fun CameraPreview(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            TooltipBox(
+                positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                tooltip = { PlainTooltip { Text("Toggle AR Face Paint (P)") } },
+                state = rememberTooltipState()
+            ) {
+                FilledTonalIconButton(
+                    onClick = { facePaintViewModel.togglePaintMode() },
+                    modifier = Modifier.semantics(mergeDescendants = true) {}
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "AR Face Paint",
+                        tint = if (facePaintState.isPaintModeEnabled) MaterialTheme.colorScheme.primary else Color.White
+                    )
+                }
+            }
+
             TooltipBox(
                 positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
                 tooltip = { PlainTooltip { Text("Toggle telemetry inspector (T)") } },
