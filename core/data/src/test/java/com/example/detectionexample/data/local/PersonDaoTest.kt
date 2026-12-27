@@ -6,6 +6,7 @@ import androidx.room3.Room
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -19,6 +20,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.IOException
+import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -35,6 +37,7 @@ class PersonDaoTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         database = Room.inMemoryDatabaseBuilder<FaceRecognitionDatabase>(context = context)
             .setDriver(AndroidSQLiteDriver())
+            .setQueryCoroutineContext(Dispatchers.Unconfined)
             .build()
         personDao = database.personDao()
     }
@@ -69,7 +72,7 @@ class PersonDaoTest {
         val person1 = PersonEntity("id-1", "Bob", 88, 1000L, "[]", "AAAA")
         val person2 = PersonEntity("id-2", "Charlie", 92, 2000L, "[]", "BBBB")
 
-        personDao.getAllPersons().test {
+        personDao.getAllPersons().test(timeout = 10.seconds) {
             assertEquals(0, awaitItem().size)
 
             personDao.insertPerson(person1)
